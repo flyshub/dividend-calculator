@@ -193,3 +193,35 @@ class TestBoard:
         assert self.mod._board("830799") == "BJ"
         assert self.mod._board("430047") == "BJ"
         assert self.mod._board("920000") == "BJ"
+
+
+class TestFinanceFailureNotMarkedDone:
+    """取数失败（None）不得标记完成——否则该代码永久跳过（2026-12 事故）。"""
+
+    def setup_method(self):
+        import unittest.mock as mock
+        self.mod = _load_module()
+        self.conn = _connect_mem(self.mod)
+        self.mock = mock
+
+    def _done(self, code):
+        row = self.conn.execute(
+            "SELECT 1 FROM build_progress WHERE table_name='finance_history' AND code=?",
+            (code,)).fetchone()
+        return row is not None
+
+    def test_fetch_failure_leaves_code_pending(self):
+        with self.mock.patch.object(self.mod, "fetch_financial_rows", return_value=None), \
+             self.mock.patch("src.eastmoney_fetcher.fetch_cashflow_rows", return_value=None), \
+             self.mock.patch.object(self.mod, "_pace", return_value=None):
+            self.mod.build_finance(self.conn, ["600036"])
+        assert not self._done("600036")
+        n = self.conn.execute("SELECT COUNT(*) FROM finance_history").fetchone()[0]
+        assert n == 0
+
+    def test_genuinely_empty_is_marked_done(self):
+        with self.mock.patch.object(self.mod, "fetch_financial_rows", return_value=[]), \
+             self.mock.patch("src.eastmoney_fetcher.fetch_cashflow_rows", return_value=[]), \
+             self.mock.patch.object(self.mod, "_pace", return_value=None):
+            self.mod.build_finance(self.conn, ["600036"])
+        assert self._done("600036")

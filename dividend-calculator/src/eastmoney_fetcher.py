@@ -28,8 +28,10 @@ logger = logging.getLogger(__name__)
 _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
 # 东财财务接口（host: datacenter.eastmoney.com）
+# 2026-12 实测：MAINFINADATA 在 /api/data/v1/get 稳定返回 9701「服务器繁忙」，
+# 仅 /securities/api/data/v1/get（东财 F10 个股页用的前缀）可用；其余接口两者都能取。
 _FINANCE_URL = (
-    "https://datacenter.eastmoney.com/api/data/v1/get"
+    "https://datacenter.eastmoney.com/securities/api/data/v1/get"
     "?sortColumns=REPORT_DATE&sortTypes=-1&pageSize=100&pageNumber=1"
     "&reportName=RPT_F10_FINANCE_MAINFINADATA&columns=ALL"
     '&filter=(SECUCODE%3D"{secucode}")'
@@ -89,15 +91,29 @@ _REPURCHASE_URL = (
     "&sortColumns=DIM_DATE&sortTypes=-1"
 )
 
-def _fetch_eastmoney_rows(url: str, stock_code: str, label: str) -> List[dict]:
-    """东财 datacenter GET 统一封装：请求 → 取 result.data → 失败 warning 返空。"""
+def _fetch_eastmoney_rows(url: str, stock_code: str, label: str) -> Optional[List[dict]]:
+    """东财 datacenter GET 统一封装 → Optional[List[dict]]。
+
+    契约（与 fetch_dividend_rows / fetch_earnings_forecast 一致）：
+    - 网络/HTTP 异常、或 payload `success=false`（如 code=9701「服务器繁忙」）→ **None**
+      （取数失败；调用方必须当失败处理，不得当成「真无数据」）
+    - `success=true` 且 result.data 为空 → **[]**（确无数据）
+
+    2026-12 教训：旧实现把 9701 也折叠成 []，[财务静默冻结] 无法与「公司无财报」区分，
+    回测构建还会把该代码标记为已完成，永久跳过。
+    """
     try:
         resp = requests.get(url, headers=_UA, timeout=15)
         resp.raise_for_status()
-        return (resp.json().get("result") or {}).get("data") or []
+        payload = resp.json()
     except Exception as e:
         logger.warning("东财%s接口获取失败 %s: %s", label, stock_code, e)
-        return []
+        return None
+    if payload.get("success") is False:
+        logger.warning("东财%s接口异常 %s: code=%s %s", label, stock_code,
+                       payload.get("code"), str(payload.get("message"))[:40])
+        return None
+    return (payload.get("result") or {}).get("data") or []
 
 
 def _secucode(stock_code: str) -> str:
@@ -109,14 +125,14 @@ def _secucode(stock_code: str) -> str:
     return f"{stock_code}.SZ"
 
 
-def fetch_financial_rows(stock_code: str) -> List[dict]:
-    """东财财务行。"""
+def fetch_financial_rows(stock_code: str) -> Optional[List[dict]]:
+    """东财财务行（失败 None，无数据 []）。"""
     return _fetch_eastmoney_rows(_FINANCE_URL.format(secucode=_secucode(stock_code)),
                                  stock_code, "财务")
 
 
-def fetch_cashflow_rows(stock_code: str) -> List[dict]:
-    """东财现金流量表行（含 CONSTRUCT_LONG_ASSET 资本开支）。"""
+def fetch_cashflow_rows(stock_code: str) -> Optional[List[dict]]:
+    """东财现金流量表行（含 CONSTRUCT_LONG_ASSET 资本开支；失败 None，无数据 []）。"""
     return _fetch_eastmoney_rows(_CASHFLOW_URL.format(secucode=_secucode(stock_code)),
                                  stock_code, "现金流量表")
 
@@ -130,7 +146,7 @@ def fetch_goodwill(stock_code: str) -> Optional[tuple]:
     """
     rows = _fetch_eastmoney_rows(_BALANCE_URL.format(secucode=_secucode(stock_code)),
                                  stock_code, "资产负债表")
-    for row in rows:
+    for row in (rows or []):
         goodwill = row.get("GOODWILL")
         equity = row.get("TOTAL_EQUITY")
         if goodwill is not None and equity is not None:

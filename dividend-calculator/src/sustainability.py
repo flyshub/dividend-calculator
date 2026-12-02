@@ -399,11 +399,11 @@ def assess_for_stock(*,
     # 财务数据
     if financial_rows is None:
         financial_rows = fetch_financial_rows(stock_code)
-    financials = parse_financial_rows(financial_rows)
+    financials = parse_financial_rows(financial_rows or [])
     # 资本开支（现金流量表，修正 FCF 口径）——merge_capex 返回新列表，不改原对象
     if cashflow_rows is None:
         cashflow_rows = fetch_cashflow_rows(stock_code)
-    financials = merge_capex(financials, cashflow_rows)
+    financials = merge_capex(financials, cashflow_rows or [])
     latest = select_latest_annual(financials, latest_dividend_year)
 
     # 分红历史（#38 M5：取数失败 → history=None 走缺失分支，而非 0 年负面结论）

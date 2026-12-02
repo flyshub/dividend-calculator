@@ -174,9 +174,13 @@ def _pace() -> None:
     time.sleep(_RATE_LIMIT_SLEEP)
 
 
+_DB_OVERRIDE: "Path | None" = None
+
+
 def _connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    path = _DB_OVERRIDE or DB_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
@@ -254,7 +258,7 @@ def _d10(s: str) -> str:
 # 行映射纯函数（供测试离线验证）
 # ---------------------------------------------------------------------------
 
-def financial_rows_to_db(code: str, rows: list) -> list:
+def financial_rows_to_db(code: str, rows) -> list:
     """东财财务行 → finance_history 元组；仅保留 12-31 完整财年（month==12 规则）。
 
     ROE 取 ROEJQ（加权净资产收益率）：实测 ROE_WEIGHTED 在该接口全为 None（死字段，
@@ -262,7 +266,7 @@ def financial_rows_to_db(code: str, rows: list) -> list:
     rows 为空 → 返回 []（取数失败或真无数据，均记缺失，不虚构）。
     """
     out = []
-    for r in rows:
+    for r in (rows or []):
         report = _d10(r.get("REPORT_DATE"))
         if not report or not report.endswith("-12-31"):
             continue  # 3/6/9 月为中期分配，不构成完整财年
@@ -290,7 +294,7 @@ def dividend_rows_to_db(code: str, rows: list) -> list:
     （T1 #108，除权因子建模用；实测 600519 2014 年报 BONUS_RATIO=1 = 10送1）。
     """
     out = []
-    for r in rows:
+    for r in (rows or []):
         report = _d10(r.get("REPORT_DATE"))
         if not report:
             continue
@@ -481,6 +485,7 @@ def build_finance(conn: sqlite3.Connection, codes: list) -> None:
     """
     from src.eastmoney_fetcher import fetch_cashflow_rows
     n = 0
+    failed = 0
     for i, code in enumerate(codes):
         if _is_done(conn, "finance_history", code):
             continue
@@ -489,6 +494,11 @@ def build_finance(conn: sqlite3.Connection, codes: list) -> None:
             cashflow_rows = fetch_cashflow_rows(code)
         except Exception as e:
             print(f"  [warn] {code} 财务拉取异常: {e}")
+            continue
+        if rows is None:
+            # 取数失败：不写、**不标记完成**（否则永久跳过该代码）
+            failed += 1
+            print(f"  [warn] {code} 财务取数失败（不标记完成，可重跑）")
             continue
         db_rows = financial_rows_to_db(code, rows)
         if db_rows:
@@ -517,7 +527,7 @@ def build_finance(conn: sqlite3.Connection, codes: list) -> None:
         _pace()
         if (i + 1) % 50 == 0:
             print(f"  finance_history 进度 {i + 1}/{len(codes)}")
-    print(f"finance_history: {n} 行写入")
+    print(f"finance_history: {n} 行写入" + (f"，失败 {failed} 只（可重跑补）" if failed else ""))
 
 
 def build_index_daily(conn: sqlite3.Connection, codes: list = None) -> None:
@@ -690,7 +700,13 @@ def main() -> None:
     parser.add_argument("--table", choices=list(SCHEMA),
                         help="只构建指定表（可断点续传）")
     parser.add_argument("--codes", help="自定义构建代码（逗号分隔，替代抽样/全量）")
+    parser.add_argument("--codes-file", help="代码清单文件（每行一个），用于分片并行构建")
+    parser.add_argument("--db", help="输出 DB 路径（默认 data/backtest.db；分片构建用）")
     args = parser.parse_args()
+
+    global _DB_OVERRIDE
+    if args.db:
+        _DB_OVERRIDE = Path(args.db).resolve()
 
     conn = _connect()
     create_schema(conn)
@@ -701,7 +717,10 @@ def main() -> None:
     if _count(conn, "stock_list") == 0:
         build_stock_list(conn)
 
-    if args.codes:
+    if args.codes_file:
+        codes = [line.strip() for line in Path(args.codes_file).read_text().splitlines()
+                 if line.strip()]
+    elif args.codes:
         codes = args.codes.split(",")
     elif args.sample:
         codes = SAMPLE_CODES
