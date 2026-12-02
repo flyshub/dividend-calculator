@@ -140,6 +140,7 @@ CSV/JSON 按 **90 天保留周期**自动清理；DB 快照表**不做时间裁�
 - **合并只覆盖导出的行**：某片失败/未处理的代码，主库原值保留（宁旧不缺）
 - **预拉候选 = 库内高股息 ∪ 最近一次漏斗候选**：`prefetch_sustainability.py` 除库内 `real>5 且 ttm>5` 外，还并入 `site/screener/latest.json` 的代码——漏斗② 用实时行情，股价涨进漏斗的股票库内旧值可能不到阈值（600211 库内 4.48%、当日 5.09%），只按库内值筛会永远漏掉它们。文件缺失时退化为纯阈值集合
 - 单只取数超时（`call_with_timeout`，90s/120s）+ 单只异常跳过 + 连续 30 只失败中止本轮；三个 CLI 都 `os._exit` 硬退出（tdxpy 心跳线程会拖住进程）
+- **回测库并行构建的限速**：`build_backtest_db.py` 按代码分片（`--codes-file` + `--db`，合并用 `merge_backtest_shards.py`）可以把全量 5950 只从 ~15h 压到 ~2h，但**最多 3 分片**、`_RATE_LIMIT_SLEEP=0.4`：6 分片 × 0.15s 会被腾讯/百度限流（2026-12 实测整批 501/空响应）。取数失败不标记完成，可重跑补齐
 - **退出码语义**：`fill_screener_data` 返回 2 = 被 `--max-runtime-minutes` 截断（部分完成，本片导出仍会执行）；workflow 把 2 映射为 `::warning::`，其它非零码仍走失败路径。合并步 `merge_shard_rows.py` 在合并后做孤儿行清理（`--skip-prune` 可跳过）
 - **超时数值**：分片 job 180 分钟（股息步 110 + 财务步 60 + 上传），merge 120 分钟，prepare 15 分钟。早期方案写的「月频 150 分钟」在改分片后被上面这组具体值取代——单 job 150 分钟装不下 695 只×2 类取数，故按步骤拆
 - **分片失败必须让 job 失败**：两个刷新步是 `continue-on-error`（截断不中断本片），副作用是 `needs.shard.result` 永远 success，merge 的告警条件形同虚设。因此分片末尾有 `Mark shard failed` 步，按 `steps.*.outcome` 在产物上传后补回失败语义
@@ -197,6 +198,8 @@ CSV/JSON 按 **90 天保留周期**自动清理；DB 快照表**不做时间裁�
 - mootdx 通达信协议在住宅/办公网络可用，但**在 GitHub Actions 上不可用**（注意别被「全球可用」这句话误导）；本地开发与 CI 的行为差异大多来自这里
 - 东财 datacenter HTTP 接口对海外 IP 限流，CI（GitHub Actions 海外 runner）访问易超时：所有 requests 调用须带重试（3 次退避 + 30s 读取超时），参考 `scripts/verify_js_vs_python.py` 的 `_get()` 统一会话
 - 腾讯 fqkline 接口全球可用，走势图数据源首选
+- **腾讯 fqkline 域名必须带 `web.`**（`web.ifzq.gtimg.cn`）：裸 `ifzq.gtimg.cn` 对脚本 UA 返回 **501 + JS 跳转页**（2026-12 实测，表现为「Expecting value: line 1 column 1」，全量取数会整批失败）
+- **东财 datacenter 两个前缀不等价**：`RPT_F10_FINANCE_MAINFINADATA`（财务）只在 `/securities/api/data/v1/get` 可用，`/api/data/v1/get` 稳定返回 `success=false, code=9701「服务器繁忙」`（2026-12 实测）。`_fetch_eastmoney_rows` 的契约是**失败 → None、真无数据 → []**，`[]` 绝不能被当成「公司没财报」
 - 半年报除权日通常在 9-12 月，要用除权日而非公告日推断财年
 - A+H 股必须用总股本（腾讯 Index 73），不能用流通股本（Index 72）
 - F10 财务分析表格第一列通常是 Q1 数据（非年报），解析时需过滤到仅 12-31

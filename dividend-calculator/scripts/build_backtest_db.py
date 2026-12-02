@@ -34,6 +34,7 @@
     python scripts/build_backtest_db.py --codes 600519,000858  # 自定义代码
 """
 import argparse
+import os
 import sqlite3
 import sys
 import time
@@ -58,10 +59,11 @@ DB_PATH = PROJECT_ROOT / "data" / "backtest.db"
 SAMPLE_CODES = ["600036", "600900", "601398", "000001", "601988"]
 INDEX_CODES = ["H00922", "H00300"]
 
-_KLINE_URL = "https://ifzq.gtimg.cn/appstock/app/fqkline/get"
+_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 # 腾讯日K单次最多约 2000 根（实测 3000/5000 被拒），2013-2026 分两段
 _KLINE_SEGMENTS = [("2013-01-01", "2018-12-31"), ("2019-01-01", None)]  # None=今天
-_RATE_LIMIT_SLEEP = 0.15  # 批量拉取限速友好（0.1-0.3s）
+_RATE_LIMIT_SLEEP = float(os.environ.get("BUILD_PACE", "0.4"))
+# 批量拉取限速：0.15s/6 并发会被腾讯/百度限流（2026-12 实测）；被限流时用 BUILD_PACE=1.2 慢跑
 
 # GitHub Actions runner 位于海外，东财/腾讯接口偶发限流超时（CLAUDE.md 已知坑）
 _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -169,9 +171,9 @@ def _get(url: str, **kwargs) -> requests.Response:
     return _HTTP.get(url, **kwargs)
 
 
-def _pace() -> None:
-    """批量拉取限速友好：每请求间隔 0.15s。"""
-    time.sleep(_RATE_LIMIT_SLEEP)
+def _pace(*, factor: float = 1.0) -> None:
+    """批量拉取限速：默认 0.4s/请求；分片并行时由调用方加大 factor。"""
+    time.sleep(_RATE_LIMIT_SLEEP * factor)
 
 
 _DB_OVERRIDE: "Path | None" = None
@@ -326,6 +328,63 @@ def parse_kline(code: str, resp_json: dict) -> list:
     return out
 
 
+_EM_KLINE_URL = (
+    "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+    "?fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53&klt=101&fqt=0"
+    "&beg=20130101&end=20500101&secid={secid}"
+)
+
+
+def _em_secid(code: str) -> str:
+    return ("1." if code.startswith(("5", "6", "9")) else "0.") + code
+
+
+def parse_em_kline(code: str, payload: dict) -> list:
+    """东财 push2his klines（f51 日期 / f53 收盘）→ [(code, date, close)]。"""
+    klines = (payload.get("data") or {}).get("klines") or []
+    out = []
+    for line in klines:
+        parts = line.split(",")
+        if len(parts) < 3:
+            continue
+        try:
+            out.append((code, parts[0], float(parts[2])))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def fetch_daily_kline(code: str) -> list:
+    """单只全历史不复权日K：腾讯（两段）→ 东财（整段）兜底。
+
+    两个源都会按 IP 限流（2026-12 实测：腾讯 web. 域持续 ~2.5 req/s 后返回 501 WAF 页，
+    东财连发即断连）。因此失败时抛出，由调用方退避重试、且**不标记完成**。
+    """
+    try:
+        rows = []
+        for start, end in _KLINE_SEGMENTS:
+            if end is None:
+                end = date.today().isoformat()
+            url = f"{_KLINE_URL}?param={_tencent_prefix(code)}{code},day,{start},{end},2000,"
+            payload = _get(url).json()
+            if payload.get("code") != 0:
+                raise ValueError(f"腾讯返回 code={payload.get('code')} {payload.get('msg')}")
+            rows += parse_kline(code, payload)
+            _pace()
+        if rows:
+            return rows
+    except Exception as tencent_err:
+        # 腾讯被 WAF/限流 → 东财兜底；两者都失败才抛出（调用方退避重试）
+        try:
+            payload = _get(_EM_KLINE_URL.format(secid=_em_secid(code))).json()
+            return parse_em_kline(code, payload)
+        except Exception:
+            raise tencent_err
+    # 腾讯成功但空 → 用东财确认（退市早期/新股可能真无数据）
+    payload = _get(_EM_KLINE_URL.format(secid=_em_secid(code))).json()
+    return parse_em_kline(code, payload)
+
+
 def _tencent_prefix(code: str) -> str:
     if code.startswith("6"):
         return "sh"
@@ -376,27 +435,23 @@ def build_stock_list(conn: sqlite3.Connection) -> None:
 
 
 def build_daily_price(conn: sqlite3.Connection, codes: list) -> None:
-    """日频不复权收盘价：腾讯 fqkline 分段拉取（2013-2018 / 2019-今）。"""
+    """日频不复权收盘价：腾讯 fqkline 分段拉取（2013-2018 / 2019-今），东财兜底。"""
     n = 0
     for i, code in enumerate(codes):
         if _is_done(conn, "daily_price", code):
             continue
-        rows = []
-        failed = False
-        for start, end in _KLINE_SEGMENTS:
-            if end is None:
-                end = date.today().isoformat()
-            url = f"{_KLINE_URL}?param={_tencent_prefix(code)}{code},day,{start},{end},2000,"
+        rows = None
+        for attempt in range(3):
             try:
-                rows += parse_kline(code, _get(url).json())
-            except Exception as e:
-                print(f"  [warn] {code} 日K拉取失败: {e}")
-                failed = True
+                rows = fetch_daily_kline(code)
                 break
-            _pace()
-        if failed:
-            # 拉取异常不标记完成，下次重试（断点续传不跳过失败项）
-            continue
+            except Exception as e:
+                cooldown = 30 * (attempt + 1)
+                print(f"  [warn] {code} 日K拉取失败（第 {attempt + 1} 次: {e}），退避 {cooldown}s")
+                time.sleep(cooldown)
+        if rows is None:
+            # 三次仍失败：判定数据源整体不可用，中止本表（不标记完成、不空跑全表）
+            raise RuntimeError(f"日K数据源连续失败，中止 daily_price（最后一只 {code}）")
         if rows:
             conn.executemany(
                 "INSERT OR REPLACE INTO daily_price (code, date, close) VALUES (?, ?, ?)",
@@ -419,15 +474,18 @@ def build_daily_pe(conn: sqlite3.Connection, codes: list) -> None:
     for i, code in enumerate(codes):
         if _is_done(conn, "daily_pe", code):
             continue
-        try:
-            df = ak.stock_zh_valuation_baidu(symbol=code, indicator="市盈率(TTM)", period="全部")
-            rows = [(code, str(r["date"]), float(r["value"])) for _, r in df.iterrows()]
-        except Exception as e:
-            # T6 #128 M-5：拉取异常不标记 done（下次重试），避免静默丢 PE。
-            # 真实无数据（df 空但无异常）仍会走到下面的 mark_done。
-            print(f"  [warn] {code} 百度估值拉取失败（不标记 done，下次重试）: {e}")
-            _pace()
-            continue
+        rows = None
+        for attempt in range(3):
+            try:
+                df = ak.stock_zh_valuation_baidu(symbol=code, indicator="市盈率(TTM)", period="全部")
+                rows = [(code, str(r["date"]), float(r["value"])) for _, r in df.iterrows()]
+                break
+            except Exception as e:
+                cooldown = 30 * (attempt + 1)
+                print(f"  [warn] {code} 百度估值失败（第 {attempt + 1} 次: {e}），退避 {cooldown}s")
+                time.sleep(cooldown)
+        if rows is None:
+            raise RuntimeError(f"百度估值数据源连续失败，中止 daily_pe（最后一只 {code}）")
         if rows:
             conn.executemany(
                 "INSERT OR REPLACE INTO daily_pe (code, date, pe_ttm) VALUES (?, ?, ?)",
