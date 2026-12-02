@@ -36,7 +36,9 @@ Thumbs.db
 
 # 选股结果 CSV（data/screener/）是版本化产物，由 GitHub Actions 每日生成并跟踪；
 # 其余 data/ 为本地缓存/数据库，不跟踪
-data/backtest.db
+data/backtest*.db
+data/backtest*.db-wal
+data/backtest*.db-shm
 data/screener.db
 data/screener.db.bak-*
 data/*.csv
