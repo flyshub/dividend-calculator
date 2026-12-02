@@ -59,7 +59,10 @@ DB_PATH = PROJECT_ROOT / "data" / "backtest.db"
 SAMPLE_CODES = ["600036", "600900", "601398", "000001", "601988"]
 INDEX_CODES = ["H00922", "H00300"]
 
-_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+# 2026-12 实测：web./裸 ifzq 域在本机连续取数后会返回 501 WAF 页；
+# proxy.finance.qq.com 的 newfqkline 同 schema（data.<symbol>.day）、无复权参数即不复权，
+# 且按 IP 限流更宽松（10/10 @0.3s 通过）。
+_KLINE_URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
 # 腾讯日K单次最多约 2000 根（实测 3000/5000 被拒），2013-2026 分两段
 _KLINE_SEGMENTS = [("2013-01-01", "2018-12-31"), ("2019-01-01", None)]  # None=今天
 _RATE_LIMIT_SLEEP = float(os.environ.get("BUILD_PACE", "0.4"))
