@@ -179,6 +179,44 @@ def _pace(*, factor: float = 1.0) -> None:
     time.sleep(_RATE_LIMIT_SLEEP * factor)
 
 
+_FAIL_ABORT = 20          # 连续失败多少只判定数据源不可用并中止本表
+_REQUEST_TIMEOUT = 45     # 单次外部请求上限（akshare/百度默认无超时，会永久挂住）
+
+
+def _with_timeout(fn, timeout: float = _REQUEST_TIMEOUT):
+    """守护线程里执行 fn，超时抛 TimeoutError（线程不可杀，只放弃等待）。"""
+    import threading
+
+    box = {}
+
+    def run():
+        try:
+            box["v"] = fn()
+        except BaseException as e:  # noqa: BLE001 - 原样抛给调用方
+            box["e"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        raise TimeoutError(f"请求超时 {timeout}s")
+    if "e" in box:
+        raise box["e"]
+    return box.get("v")
+
+
+def _try_fetch(fn, label: str, code: str, attempts: int = 3):
+    """3 次重试（15/30/45s 退避）+ 单次超时；仍失败返回 None。"""
+    for attempt in range(attempts):
+        try:
+            return _with_timeout(fn)
+        except Exception as e:
+            cooldown = 15 * (attempt + 1)
+            print(f"  [warn] {code} {label}失败（第 {attempt + 1} 次: {str(e)[:90]}），退避 {cooldown}s")
+            time.sleep(cooldown)
+    return None
+
+
 _DB_OVERRIDE: "Path | None" = None
 
 
@@ -440,21 +478,18 @@ def build_stock_list(conn: sqlite3.Connection) -> None:
 def build_daily_price(conn: sqlite3.Connection, codes: list) -> None:
     """日频不复权收盘价：腾讯 fqkline 分段拉取（2013-2018 / 2019-今），东财兜底。"""
     n = 0
+    consec = 0
     for i, code in enumerate(codes):
         if _is_done(conn, "daily_price", code):
             continue
-        rows = None
-        for attempt in range(3):
-            try:
-                rows = fetch_daily_kline(code)
-                break
-            except Exception as e:
-                cooldown = 30 * (attempt + 1)
-                print(f"  [warn] {code} 日K拉取失败（第 {attempt + 1} 次: {e}），退避 {cooldown}s")
-                time.sleep(cooldown)
+        rows = _try_fetch(lambda: fetch_daily_kline(code), "日K", code)
         if rows is None:
-            # 三次仍失败：判定数据源整体不可用，中止本表（不标记完成、不空跑全表）
-            raise RuntimeError(f"日K数据源连续失败，中止 daily_price（最后一只 {code}）")
+            consec += 1
+            if consec >= _FAIL_ABORT:
+                raise RuntimeError(f"daily_price: 连续 {consec} 只失败，判定数据源不可用，中止（最后一只 {code}）")
+            _pace()
+            continue
+        consec = 0
         if rows:
             conn.executemany(
                 "INSERT OR REPLACE INTO daily_price (code, date, close) VALUES (?, ?, ?)",
@@ -474,21 +509,22 @@ def build_daily_pe(conn: sqlite3.Connection, codes: list) -> None:
     if hasattr(ak, "set_verbose"):
         ak.set_verbose(False)
     n = 0
+    consec = 0
     for i, code in enumerate(codes):
         if _is_done(conn, "daily_pe", code):
             continue
-        rows = None
-        for attempt in range(3):
-            try:
-                df = ak.stock_zh_valuation_baidu(symbol=code, indicator="市盈率(TTM)", period="全部")
-                rows = [(code, str(r["date"]), float(r["value"])) for _, r in df.iterrows()]
-                break
-            except Exception as e:
-                cooldown = 30 * (attempt + 1)
-                print(f"  [warn] {code} 百度估值失败（第 {attempt + 1} 次: {e}），退避 {cooldown}s")
-                time.sleep(cooldown)
+        rows = _try_fetch(
+            lambda: [(code, str(r["date"]), float(r["value"]))
+                     for _, r in ak.stock_zh_valuation_baidu(
+                         symbol=code, indicator="市盈率(TTM)", period="全部").iterrows()],
+            "百度估值", code)
         if rows is None:
-            raise RuntimeError(f"百度估值数据源连续失败，中止 daily_pe（最后一只 {code}）")
+            consec += 1
+            if consec >= _FAIL_ABORT:
+                raise RuntimeError(f"daily_pe: 连续 {consec} 只失败，判定数据源不可用，中止（最后一只 {code}）")
+            _pace()
+            continue
+        consec = 0
         if rows:
             conn.executemany(
                 "INSERT OR REPLACE INTO daily_pe (code, date, pe_ttm) VALUES (?, ?, ?)",
@@ -509,17 +545,18 @@ def build_dividend(conn: sqlite3.Connection, codes: list) -> None:
     None=取数失败（不标记完成，下次续传重试）；[]=真无分红（标记完成）。
     """
     n = 0
+    consec = 0
     for i, code in enumerate(codes):
         if _is_done(conn, "dividend_history", code):
             continue
-        try:
-            rows = fetch_dividend_rows(code)
-        except Exception as e:
-            print(f"  [warn] {code} 分红拉取异常: {e}")
-            continue
+        rows = _try_fetch(lambda: fetch_dividend_rows(code), "分红", code)
         if rows is None:
-            print(f"  [warn] {code} 分红取数失败，跳过（下次重试）")
+            consec += 1
+            if consec >= _FAIL_ABORT:
+                raise RuntimeError(f"dividend_history: 连续 {consec} 只失败，判定数据源不可用，中止（最后一只 {code}）")
+            _pace()
             continue
+        consec = 0
         db_rows = dividend_rows_to_db(code, rows)
         if db_rows:
             conn.executemany(
@@ -547,20 +584,21 @@ def build_finance(conn: sqlite3.Connection, codes: list) -> None:
     from src.eastmoney_fetcher import fetch_cashflow_rows
     n = 0
     failed = 0
+    consec = 0
     for i, code in enumerate(codes):
         if _is_done(conn, "finance_history", code):
             continue
-        try:
-            rows = fetch_financial_rows(code)
-            cashflow_rows = fetch_cashflow_rows(code)
-        except Exception as e:
-            print(f"  [warn] {code} 财务拉取异常: {e}")
-            continue
+        rows = _try_fetch(lambda: fetch_financial_rows(code), "财务", code)
+        cashflow_rows = _try_fetch(lambda: fetch_cashflow_rows(code), "现金流", code) or []
         if rows is None:
             # 取数失败：不写、**不标记完成**（否则永久跳过该代码）
             failed += 1
-            print(f"  [warn] {code} 财务取数失败（不标记完成，可重跑）")
+            consec += 1
+            if consec >= _FAIL_ABORT:
+                raise RuntimeError(f"finance_history: 连续 {consec} 只失败，判定数据源不可用，中止（最后一只 {code}）")
+            _pace()
             continue
+        consec = 0
         db_rows = financial_rows_to_db(code, rows)
         if db_rows:
             # capex 按报告期合并（与 sustainability.py merge_capex 同口径）
@@ -678,14 +716,18 @@ def build_industry(conn: sqlite3.Connection, codes: list) -> None:
     """
     from src.eastmoney_fetcher import fetch_industry
     n_ok = 0
+    consec = 0
     pending = [c for c in codes if not _is_done(conn, "industry", c)]
     print(f"industry: 待拉 {len(pending)}/{len(codes)}")
     for i, code in enumerate(pending):
-        try:
-            ind = fetch_industry(code)
-        except Exception as e:
-            print(f"  [warn] {code} industry 拉取失败: {e}")
+        ind = _try_fetch(lambda: fetch_industry(code), "industry", code)
+        if ind is None:
+            consec += 1
+            if consec >= _FAIL_ABORT:
+                raise RuntimeError(f"industry: 连续 {consec} 只失败，判定数据源不可用，中止（最后一只 {code}）")
+            _pace()
             continue
+        consec = 0
         if ind:
             conn.execute(
                 "INSERT OR REPLACE INTO industry (code, industry) VALUES (?, ?)",
@@ -787,6 +829,12 @@ def main() -> None:
         codes = SAMPLE_CODES
     else:
         codes = _all_codes(conn)
+
+    # B 股（900xxx 沪/200xxx 深）腾讯与东财日K均不提供，保留在 stock_list 但不取数
+    b_shares = [c for c in codes if c.startswith(("900", "200"))]
+    if b_shares:
+        print(f"跳过 B 股 {len(b_shares)} 只：{','.join(b_shares[:5])}…")
+        codes = [c for c in codes if not c.startswith(("900", "200"))]
 
     for t in tables:
         if t in ("stock_list", "build_progress"):
