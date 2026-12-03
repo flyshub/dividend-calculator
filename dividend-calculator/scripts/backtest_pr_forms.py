@@ -59,13 +59,13 @@ from src.backtest_factors import (  # noqa: E402
 )
 
 DEFAULT_START = date(2013, 1, 1)
-DEFAULT_END = date(2026, 12, 31)
+DEFAULT_END = date(2026, 8, 10)   # 与 V3/V4 基线窗口一致
 
 YIELD_THR = 5.0                   # ② 与 V3 一致
-UNIVERSES = ("all", "ex_micro", "top800")
+UNIVERSES = ("all", "ex_micro", "ex_financial")
 JUDGES = ("abs", "pct30", "pct50", "norm")
 EX_MICRO_CAP = 50e8               # 50 亿
-TOP_N = 800
+FINANCIAL_KEYWORDS = ("银行", "保险", "证券", "券商", "多元金融")
 PR_ABS_THR = 1.0
 PR_NORM_THR = 1.0
 BOOTSTRAP_ITERS = 1000
@@ -105,38 +105,70 @@ JUDGE_FNS = {
 
 # ---------------------------------------------------------------- universe 纯函数
 def select_universe(codes: Sequence[str], caps: Dict[str, Optional[float]],
-                    universe: str) -> List[str]:
-    """按 T 日总市值做 universe 过滤。市值缺失的股票只保留在 all 里。"""
+                    universe: str, industries: Dict[str, str] = None) -> List[str]:
+    """universe 过滤。
+
+    - all：全 A（退市/未上市已在调用方过滤）
+    - ex_micro：剔除总市值 < 50 亿
+    - ex_financial：剔除银行/保险/证券/多元金融——V3 称「剔金融 −38.68pp」，本轴直接检验
+
+    不设「市值前 N」轴：L2 池只有约 60 只，N≥100 时与 all 逐格完全相同
+    （2026-12 实测 top800 ≡ all），是无效维度。
+    """
     if universe == "all":
         return list(codes)
-    with_cap = [(caps.get(c), c) for c in codes if caps.get(c)]
     if universe == "ex_micro":
-        return sorted(c for cap, c in with_cap if cap >= EX_MICRO_CAP)
-    if universe == "top800":
-        with_cap.sort(reverse=True)
-        return sorted(c for _, c in with_cap[:TOP_N])
+        return sorted(c for c in codes if (caps.get(c) or 0) >= EX_MICRO_CAP)
+    if universe == "ex_financial":
+        industries = industries or {}
+        return sorted(c for c in codes
+                      if not any(k in (industries.get(c) or "") for k in FINANCIAL_KEYWORDS))
     raise ValueError(universe)
 
 
 # ---------------------------------------------------------------- 统计
-def block_bootstrap_ci(rets: Sequence[Optional[float]], iters: int = BOOTSTRAP_ITERS,
-                       seed: int = BOOTSTRAP_SEED) -> tuple:
-    """季度收益块 bootstrap：重采样季度（保持期内顺序无关，按季度块），返回累计收益 95% CI。"""
-    vs = [r for r in rets if r is not None]
-    if len(vs) < 8:
+PERIODS_PER_YEAR = 4   # 季度调仓；改频率时同步（半年=2）
+
+
+def _geom_annual(rs: Sequence[float], periods_per_year: int = PERIODS_PER_YEAR) -> Optional[float]:
+    """几何平均 → **年化**收益。
+
+    只做 `acc**(1/n)-1` 得到的是「每期」几何均值（季度约 2.4%），
+    与 performance_metrics 的年化（9.9%）不是同一量纲——2026-12 实测因此把
+    年化超额算成 7.5pp（真实约 −0.2pp）。年化必须按每年期数换算。
+    """
+    acc = 1.0
+    for r in rs:
+        acc *= (1.0 + r)
+    if acc <= 0:
+        return None
+    return acc ** (periods_per_year / len(rs)) - 1.0
+
+
+def paired_excess_ci(rets: Sequence[Optional[float]], bench: Sequence[Optional[float]],
+                     iters: int = BOOTSTRAP_ITERS, seed: int = BOOTSTRAP_SEED) -> tuple:
+    """组合**年化**超额 vs 基准的配对 bootstrap 95% CI。
+
+    对累计收益 bootstrap 没有意义：重采样季度后复利会把上界推到几百倍
+    （2026-12 实测 [-28%, 1604%]）。改为同一组季度索引同时取组合与基准、
+    比较年化之差——回答的是「是否稳定跑赢」。
+    """
+    pairs = [(r, b) for r, b in zip(rets, bench) if r is not None and b is not None]
+    n = len(pairs)
+    if n < 8:
         return (None, None)
     rng = random.Random(seed)
-    totals = []
+    diffs = []
     for _ in range(iters):
-        sample = [vs[rng.randrange(len(vs))] for _ in range(len(vs))]
-        acc = 1.0
-        for r in sample:
-            acc *= (1.0 + r)
-        totals.append(acc - 1.0)
-    totals.sort()
-    lo = totals[int(0.025 * iters)]
-    hi = totals[int(0.975 * iters)]
-    return (lo, hi)
+        idx = [rng.randrange(n) for _ in range(n)]
+        p_ = _geom_annual([pairs[i][0] for i in idx])
+        b_ = _geom_annual([pairs[i][1] for i in idx])
+        if p_ is not None and b_ is not None:
+            diffs.append(p_ - b_)
+    if not diffs:
+        return (None, None)
+    diffs.sort()
+    return diffs[int(0.025 * len(diffs))], diffs[int(0.975 * len(diffs))]
 
 
 def yearly_returns(rets: Sequence[Optional[float]],
@@ -219,8 +251,9 @@ def run_matrix(lookup: BacktestLookup, start: date, end: date,
             norms[code] = (round(prf.pe_ttm / roe5, 2)
                            if prf.pe_ttm is not None and roe5 and roe5 > 0 else None)
 
+        industries = {c: lookup.industry(c, T) for c in l2}
         for u in universes:
-            pool = select_universe(l2, caps, u)
+            pool = select_universe(l2, caps, u, industries)
             sub_prs = {c: prs.get(c) for c in pool}
             sub_norms = {c: norms.get(c) for c in pool}
             for j in judges:
@@ -240,12 +273,15 @@ def summarize(result: dict, bench_rets: Sequence[Optional[float]]) -> List[dict]
         rets = s["rets"]
         perf = performance_metrics({"x": rets}, rebals)["x"]
         bench_total = cum(list(bench_rets))
-        lo, hi = block_bootstrap_ci(rets)
+        lo, hi = paired_excess_ci(rets, bench_rets)
+        bench_ann = _geom_annual([b for b in bench_rets if b is not None])
         rows.append({
             "universe": u, "judge": j,
             "cumulative": perf["cumulative"],
             "annualized": perf["annualized"],
             "excess_cum": perf["cumulative"] - bench_total,
+            "excess_ann": (perf["annualized"] - bench_ann
+                           if bench_ann is not None else None),
             "sharpe": perf["sharpe"],
             "max_drawdown": perf["max_drawdown"],
             "avg_size": (sum(s["sizes"]) / len(s["sizes"])) if s["sizes"] else 0.0,
@@ -266,15 +302,15 @@ def render_markdown(rows: List[dict], bench: dict, start: date, end: date) -> st
         "",
         f"基准 中证红利全收益：累计 {p(bench['cumulative'])}、年化 {p(bench['annualized'])}",
         "",
-        "| universe | 判据 | 累计 | 年化 | 超额(vs基准) | 夏普 | 回撤 | 季均只数 | 累计 95% CI |",
+        "| universe | 判据 | 累计 | 年化 | 年化超额 | 超额 95% CI | 夏普 | 回撤 | 季均只数 |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in rows:
         ci = "—" if r["ci_lo"] is None else f"[{p(r['ci_lo'])}, {p(r['ci_hi'])}]"
         lines.append(
             f"| {r['universe']} | {r['judge']} | {p(r['cumulative'])} | {p(r['annualized'])} "
-            f"| {p(r['excess_cum'])} | {r['sharpe']:.2f} | {p(r['max_drawdown'])} "
-            f"| {r['avg_size']:.0f} | {ci} |")
+            f"| {p(r.get('excess_ann'))} | {ci} | {r['sharpe']:.2f} "
+            f"| {p(r['max_drawdown'])} | {r['avg_size']:.0f} |")
     return "\n".join(lines) + "\n"
 
 

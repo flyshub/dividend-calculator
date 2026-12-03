@@ -88,3 +88,19 @@ def test_cli_returns_1_on_failure(tmp_path, capsys):
     finally:
         sys.argv = old
     assert "✗ 复现失败" in capsys.readouterr().out
+
+
+def test_only_parses_section3_not_price_only_section2():
+    """§2 是纯价格口径（同名组合），混进 §3 会拿错数字（2026-12 实测：L4 28.30 vs 106.71）。"""
+    text = ("## §2 分层增量超额（方向性验证）\n\n"
+            + HEADER + _row("全A等权", "77.80") + _row("+L4=全漏斗", "28.30")
+            + "\n## §3 组合绩效 vs 双基准\n\n"
+            + HEADER + _row("全A等权", "237.53") + _row("+L4=全漏斗", "106.71")
+            + "\n## §3.1 hfq 无税上界对照\n")
+    got = M.parse_cumulative(text)
+    assert got["全A等权"] == 237.53
+    assert got["+L4=全漏斗"] == 106.71
+
+
+def test_falls_back_to_whole_text_without_section3():
+    assert M.parse_cumulative(HEADER + _row("+L3", "50.00")) == {"+L3": 50.0}

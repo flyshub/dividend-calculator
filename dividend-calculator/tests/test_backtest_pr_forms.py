@@ -7,6 +7,8 @@ import importlib.util
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
@@ -53,28 +55,42 @@ class TestUniverse:
         caps = {"big": 100e8, "small": 10e8, "unknown": None}
         assert M.select_universe(["big", "small", "unknown"], caps, "ex_micro") == ["big"]
 
-    def test_top800_by_cap(self):
-        caps = {f"c{i}": (i + 1) * 1e8 for i in range(1000)}
-        codes = list(caps)
-        picked = M.select_universe(codes, caps, "top800")
-        assert len(picked) == 800
-        assert "c999" in picked and "c0" not in picked
+    def test_ex_financial_drops_banks_insurers_brokers(self):
+        inds = {"a": "银行", "b": "非银金融-保险", "c": "食品饮料", "d": "电力行业",
+                "e": "非银金融-证券", "f": "多元金融"}
+        picked = M.select_universe(["a", "b", "c", "d", "e", "f"], {}, "ex_financial", inds)
+        assert picked == ["c", "d"]
 
-    def test_top_n_capped_by_pool(self):
-        caps = {"a": 5e8, "b": 3e8}
-        assert M.select_universe(["a", "b"], caps, "top800") == ["a", "b"]
+    def test_ex_financial_keeps_unknown_industry(self):
+        assert M.select_universe(["x"], {}, "ex_financial", {}) == ["x"]
+
+    def test_top800_axis_removed(self):
+        """市值前 N 轴已删除：L2 池 < N 时与 all 完全相同（2026-12 实测）。"""
+        with pytest.raises(ValueError):
+            M.select_universe(["a"], {}, "top800")
 
 
 class TestStats:
-    def test_bootstrap_deterministic_and_ordered(self):
-        rets = [0.01, -0.02, 0.03, 0.0, 0.01, -0.01, 0.02, 0.01]
-        lo1, hi1 = M.block_bootstrap_ci(rets, iters=200, seed=7)
-        lo2, hi2 = M.block_bootstrap_ci(rets, iters=200, seed=7)
-        assert (lo1, hi1) == (lo2, hi2)
-        assert lo1 <= hi1
+    def test_geom_annual_annualizes_quarterly(self):
+        """季度几何均值必须按每年 4 期换算；直接 acc**(1/n)-1 会得到每期值（约 2.4%）。"""
+        q = 1.10 ** 0.25 - 1
+        assert abs(M._geom_annual([q] * 8) - 0.10) < 1e-9
 
-    def test_bootstrap_needs_eight_periods(self):
-        assert M.block_bootstrap_ci([0.01] * 5) == (None, None)
+    def test_paired_ci_deterministic_and_bounded(self):
+        rets = [0.01, -0.02, 0.03, 0.0, 0.01, -0.01, 0.02, 0.01]
+        bench = [0.005, 0.004, 0.006, 0.005, 0.004, 0.005, 0.006, 0.005]
+        lo1, hi1 = M.paired_excess_ci(rets, bench, iters=300, seed=7)
+        lo2, hi2 = M.paired_excess_ci(rets, bench, iters=300, seed=7)
+        assert (lo1, hi1) == (lo2, hi2)
+        assert -1.0 < lo1 <= hi1 < 2.0, "年化超额 CI 必须落在合理区间（不能出现 1604%）"
+
+    def test_paired_ci_needs_eight_periods(self):
+        assert M.paired_excess_ci([0.01] * 5, [0.01] * 5) == (None, None)
+
+    def test_paired_ci_ignores_missing_periods(self):
+        rets = [0.01] * 3 + [None] * 9
+        bench = [0.0] * 12
+        assert M.paired_excess_ci(rets, bench) == (None, None)
 
     def test_yearly_compounds_by_rebalance_year(self):
         rets = [0.10, 0.10, -0.50]
@@ -97,9 +113,9 @@ class TestRender:
         rows = [{"universe": "all", "judge": "abs", "cumulative": 0.5,
                  "annualized": 0.05, "excess_cum": -0.1, "sharpe": 0.3,
                  "max_drawdown": 0.2, "avg_size": 30.0, "ci_lo": 0.1,
-                 "ci_hi": 0.9, "yearly": {}}]
+                 "ci_hi": 0.9, "excess_ann": -0.05, "yearly": {}}]
         bench = {"cumulative": 2.0, "annualized": 0.1}
         md = M.render_markdown(rows, bench, date(2013, 1, 1), date(2026, 8, 10))
-        assert "| universe | 判据 |" in md
+        assert "年化超额" in md
         assert "| all | abs |" in md
         assert "[10.0%, 90.0%]" in md

@@ -34,11 +34,21 @@ _ROW = re.compile(
 )
 
 
+_SECTION3 = re.compile(r"##\s*§3\s*组合绩效.*?(?=\n##\s*§3\.1|\Z)", re.S)
+
+
 def parse_cumulative(markdown: str) -> dict:
-    """报告 §3 表格 → {组合: 累计收益%}。同一组合取首次出现。"""
+    """报告 §3 表格 → {组合: 累计收益%}。
+
+    只解析 §3（含税后分红复投的组合绩效）。§2 是同名组合的**纯价格**口径
+    （V3 里 99.35% vs §3 的 228.77%），混进来会拿错数字——2026-12 实测踩过：
+    `+L4=全漏斗` 取到 §2 的 28.30% 而非 §3 的 106.71%，闸门误报。
+    """
+    m = _SECTION3.search(markdown)
+    section = m.group(0) if m else markdown
     out = {}
-    for m in _ROW.finditer(markdown):
-        label, cum = m.group(1), float(m.group(2))
+    for hit in _ROW.finditer(section):
+        label, cum = hit.group(1), float(hit.group(2))
         out.setdefault(label, cum)
     return out
 
