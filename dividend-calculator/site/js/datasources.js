@@ -229,7 +229,10 @@
   function fetchFinancials(stockCode) {
     var market = stockCode[0] === '6' ? '.SH' : '.SZ';
     var secucode = stockCode + market;
-    var url = 'https://datacenter.eastmoney.com/api/data/v1/get?sortColumns=REPORT_DATE&sortTypes=-1' +
+    // 必须走 /securities/ 前缀：2026-12 起 /api/data/v1/get + pageSize=100 的
+    // MAINFINADATA 稳定返回 success=false code=9701「服务器繁忙」（实测 600036/600519/000651），
+    // 而 /securities/（东财 F10 个股页用的前缀）正常。与 src/eastmoney_fetcher._FINANCE_URL 同源。
+    var url = 'https://datacenter.eastmoney.com/securities/api/data/v1/get?sortColumns=REPORT_DATE&sortTypes=-1' +
       '&pageSize=100&pageNumber=1&reportName=RPT_F10_FINANCE_MAINFINADATA&columns=ALL' +
       '&filter=(SECUCODE%3D%22' + secucode + '%22)';
     return jsonFetch(url).then(function (d) {
