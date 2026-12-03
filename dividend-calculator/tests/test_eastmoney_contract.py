@@ -80,3 +80,25 @@ def test_goodwill_survives_failure():
     """资产负债表取数失败时返回 None，不抛异常（None 不得直接迭代）。"""
     with patch.object(em, "_fetch_eastmoney_rows", return_value=None):
         assert em.fetch_goodwill("600036") is None
+
+
+# ── 9201 的可选表语义（2026-12 构建实测：银行/券商没有 GCASHFLOW/GBALANCE）──
+
+def test_cashflow_9201_is_empty_not_failure():
+    """现金流量表对金融股本来就没有 → 9201 是「真无数据」，不能当故障重试 3 次。"""
+    payload = {"success": False, "code": 9201, "message": "返回数据为空", "result": None}
+    with _get(payload):
+        assert em.fetch_cashflow_rows("600036") == []
+
+
+def test_financial_9201_stays_failure():
+    """财务主表保持严格：9201 也可能是服务端抖动，记成「没财报」= 静默冻结。"""
+    payload = {"success": False, "code": 9201, "message": "返回数据为空", "result": None}
+    with _get(payload):
+        assert em.fetch_financial_rows("600519") is None
+
+
+def test_balance_9201_is_empty():
+    payload = {"success": False, "code": 9201, "message": "返回数据为空", "result": None}
+    with _get(payload):
+        assert em.fetch_goodwill("600036") is None  # 空表 → 无商誉数据（None 非异常）

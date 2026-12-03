@@ -91,13 +91,18 @@ _REPURCHASE_URL = (
     "&sortColumns=DIM_DATE&sortTypes=-1"
 )
 
-def _fetch_eastmoney_rows(url: str, stock_code: str, label: str) -> Optional[List[dict]]:
+def _fetch_eastmoney_rows(url: str, stock_code: str, label: str,
+                          no_data_codes: tuple = ()) -> Optional[List[dict]]:
     """东财 datacenter GET 统一封装 → Optional[List[dict]]。
 
     契约（与 fetch_dividend_rows / fetch_earnings_forecast 一致）：
     - 网络/HTTP 异常、或 payload `success=false`（如 code=9701「服务器繁忙」）→ **None**
       （取数失败；调用方必须当失败处理，不得当成「真无数据」）
     - `success=true` 且 result.data 为空 → **[]**（确无数据）
+    - `no_data_codes` 里列出的 code（如 9201「返回数据为空」）同样视为 **[]**：
+      只对「某些公司本来就没有这张表」的接口开启（现金流量表/资产负债表——银行、
+      券商等金融报表不含这些报表）。**财务主表（MAINFINADATA）不得开启**：
+      9201 若由服务端抖动产生，会被记成「这家公司没财报」，正是 2026-11 的静默冻结形态。
 
     2026-12 教训：旧实现把 9701 也折叠成 []，[财务静默冻结] 无法与「公司无财报」区分，
     回测构建还会把该代码标记为已完成，永久跳过。
@@ -110,6 +115,9 @@ def _fetch_eastmoney_rows(url: str, stock_code: str, label: str) -> Optional[Lis
         logger.warning("东财%s接口获取失败 %s: %s", label, stock_code, e)
         return None
     if payload.get("success") is False:
+        if payload.get("code") in no_data_codes:
+            logger.info("东财%s无数据（code=%s）%s", label, payload.get("code"), stock_code)
+            return []
         logger.warning("东财%s接口异常 %s: code=%s %s", label, stock_code,
                        payload.get("code"), str(payload.get("message"))[:40])
         return None
@@ -134,7 +142,7 @@ def fetch_financial_rows(stock_code: str) -> Optional[List[dict]]:
 def fetch_cashflow_rows(stock_code: str) -> Optional[List[dict]]:
     """东财现金流量表行（含 CONSTRUCT_LONG_ASSET 资本开支；失败 None，无数据 []）。"""
     return _fetch_eastmoney_rows(_CASHFLOW_URL.format(secucode=_secucode(stock_code)),
-                                 stock_code, "现金流量表")
+                                 stock_code, "现金流量表", no_data_codes=(9201,))
 
 
 def fetch_goodwill(stock_code: str) -> Optional[tuple]:
@@ -145,7 +153,7 @@ def fetch_goodwill(stock_code: str) -> Optional[tuple]:
     不补 0、不推断（数据铁律）。茅台等无商誉公司 GOODWILL 为 null，同样返回 None。
     """
     rows = _fetch_eastmoney_rows(_BALANCE_URL.format(secucode=_secucode(stock_code)),
-                                 stock_code, "资产负债表")
+                                 stock_code, "资产负债表", no_data_codes=(9201,))
     for row in (rows or []):
         goodwill = row.get("GOODWILL")
         equity = row.get("TOTAL_EQUITY")
