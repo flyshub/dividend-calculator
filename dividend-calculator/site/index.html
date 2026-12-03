@@ -7,10 +7,10 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232e5be6'/%3E%3Ctext x='16' y='22' font-size='17' text-anchor='middle' fill='%23fff' font-family='-apple-system,sans-serif'%3E息%3C/text%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
   <!-- BUILD：改任何 js/*.js 必须同步升版，否则旧缓存会与新 HTML 混用（fetchForward is not a function） -->
-  <script src="js/policy.js?v=20261126-3"></script>
-  <script src="js/calculator.js?v=20261126-3"></script>
-  <script src="js/datasources.js?v=20261126-3"></script>
-  <script src="js/app.js?v=20261126-3"></script>
+  <script src="js/policy.js?v=20261126-4"></script>
+  <script src="js/calculator.js?v=20261126-4"></script>
+  <script src="js/datasources.js?v=20261126-4"></script>
+  <script src="js/app.js?v=20261126-4"></script>
   <style>
     :root {
       color-scheme: light;
@@ -1027,7 +1027,7 @@
             <div id="pr-roe" class="value value--lg"></div>
           </div>
         </div>
-        <div class="tip tip--backtest">回测提示（2016-2024 沪深300）：市赚率用于<b>避贵</b> + <b>选低估值</b>——PR&gt;<span data-policy="fair_max" data-format="int">3</span> 组年均跑输基准 5pct+，PR≤<span data-policy="fair_low" data-format="int">1</span>（低估+合理偏低）超额 +4%+，最低 PR 组有 alpha（+6.2%，行业中性化后仍成立）。</div>
+        <div class="tip tip--backtest">回测提示（2016-2024 沪深300，PR 单因子）：市赚率用于<b>避贵</b> + <b>选低估值</b>——PR&gt;<span data-policy="fair_max" data-format="int">3</span> 组年均跑输基准 5pct+，PR≤<span data-policy="fair_low" data-format="int">1</span>（低估+合理偏低）超额 +4%+。注意：这是单因子结论；在股息率&gt;5% 的池子里叠加 PR 过滤会降低整体收益（见 V4 回测）。</div>
         <div class="tip tip--applicability">
           <div class="tip__title">适用性 · 修正市赚率（N 因子版）</div>
           <ul class="appl-list">
@@ -1396,7 +1396,8 @@
       // ② 提示语（事实陈述 + 行动导向，V2 结论）
       let note = '';
       if (zone === '低估' || zone === '合理偏低') {
-        note = 'PR≤1：历史回测 9 年超额 +4%~+4.4%（行业中性化后仍成立），估值偏低，可重点关注。';
+        note = 'PR≤1：PR 单因子回测（沪深300）9 年超额 +4%~+4.4%，估值偏低。'
+          + '注意：在股息率>5% 的高股息池内，PR 过滤会降低整体收益（见 V4 回测）。';
       } else if (zone === '合理') {
         note = 'PR 1-3：历史回测超额约 0%，中性区间，估值合理，持有观察。';
       } else if (zone === '高估') {

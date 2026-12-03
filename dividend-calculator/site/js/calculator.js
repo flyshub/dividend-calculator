@@ -1063,7 +1063,8 @@
 
   function classifyValuation(pr) {
     // 阈值基于 PR 历史回测（2016-2024 沪深300，见 docs/BACKTEST_REPORT.md）：
-    // 低估(≤0.5)与合理偏低(0.5-1)超额 +4%+，合理(1-3)接近中性，高估(>3)跑输 5%+。
+    // 低估(≤0.5)与合理偏低(0.5-1)超额 +4%+，合理(1-3)接近中性，高估(>3)跑输 5%+
+    // ——均为 PR 单因子（沪深300）结论；高股息池内叠加 PR 过滤会降收益（V4 报告）。
     // 与 Python classify_valuation 逐字一致。
     if (pr == null) return '无法判定';
     if (pr <= 0.5) return '低估';

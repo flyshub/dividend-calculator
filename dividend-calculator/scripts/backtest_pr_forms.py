@@ -171,6 +171,19 @@ def paired_excess_ci(rets: Sequence[Optional[float]], bench: Sequence[Optional[f
     return diffs[int(0.025 * len(diffs))], diffs[int(0.975 * len(diffs))]
 
 
+def turnover_ratio(prev: set, cur: set) -> float:
+    """本期换手比例（0=完全继承上期持仓，1=全换）。
+
+    与 backtest_portfolio.run_portfolio 同口径：1 - |交集| / |并集|。
+    成本按此缩放——矩阵若按满额 2×cost 计费，会把「只换了一半持仓」的
+    组合多收一倍费用（2026-12 实测导致 abs/all 比引擎 L3 低 14pp）。
+    """
+    if not prev:
+        return 1.0
+    union = max(len(cur | prev), 1)
+    return 1.0 - len(cur & prev) / union
+
+
 def yearly_returns(rets: Sequence[Optional[float]],
                    dates: Sequence[date]) -> Dict[int, float]:
     """按调仓日所属年份复利。"""
@@ -211,16 +224,21 @@ def run_matrix(lookup: BacktestLookup, start: date, end: date,
     days = lookup.trading_days
     rebals = rebalance_dates(days, start, end, freq=freq)
     all_codes = sorted(lookup.prices.keys())
-    series: Dict[str, dict] = {(u, j): {"rets": [], "sizes": []}
+    series: Dict[str, dict] = {(u, j): {"rets": [], "sizes": [], "turnover": []}
                                for u in universes for j in judges}
+    prev_pool: Dict[tuple, set] = {key: set() for key in series}
 
     for i, T in enumerate(rebals):
         build = build_day_after(days, T, offset=1)
-        settle = rebals[i + 1] if i + 1 < len(rebals) else days[-1]
+        # 末季没有下一调仓日 → 不结算该期（与 backtest_portfolio.run_portfolio 一致）。
+        # 若用 days[-1] 补一个残季，末端那一期约 +9.5% 会被计入，使同一策略比引擎
+        # 口径高 24pp（2026-12 实测 178.14% vs 154.05%，53/54 期逐位相同）
+        settle = rebals[i + 1] if i + 1 < len(rebals) else None
         if build is None or settle is None:
             for key in series:
                 series[key]["rets"].append(None)
                 series[key]["sizes"].append(0)
+                series[key]["turnover"].append(None)
             continue
 
         caps: Dict[str, Optional[float]] = {}
@@ -258,9 +276,14 @@ def run_matrix(lookup: BacktestLookup, start: date, end: date,
             sub_norms = {c: norms.get(c) for c in pool}
             for j in judges:
                 codes = JUDGE_FNS[j](sub_prs, sub_norms)
-                ret = portfolio_total_return(lookup, codes, build, settle, cost=COST)
+                cur = set(codes)
+                to = turnover_ratio(prev_pool[(u, j)], cur)
+                ret = portfolio_total_return(lookup, codes, build, settle,
+                                             cost=COST, turnover_ratio=to)
+                prev_pool[(u, j)] = cur
                 series[(u, j)]["rets"].append(ret)
                 series[(u, j)]["sizes"].append(len(codes))
+                series[(u, j)]["turnover"].append(to)
 
     return {"rebalance_dates": rebals, "series": series}
 

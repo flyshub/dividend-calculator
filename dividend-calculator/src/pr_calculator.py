@@ -78,7 +78,8 @@ def compute_tsr(roe_latest: Optional[float], roe_5y_median: Optional[float],
     return round((roe - real_yield_pct * pb) + real_yield_pct, 2)
 
 
-# 估值四档阈值（回测标定：docs/BACKTEST_REPORT_V3.md）。页面文案与回测脚本
+# 估值四档阈值（标定来源：PR 单因子回测 docs/BACKTEST_REPORT.md；V3 的绝对值
+# 2026-12 已证明不可复现，且 V4 显示高股息池内 PR 过滤降低收益——见 docs/BACKTEST_REPORT_V4.md）。页面文案与回测脚本
 # 引用这里的数字，不再各自硬编码。
 PR_UNDERVALUED_MAX = 0.5    # ≤0.5 低估
 PR_FAIR_LOW_MAX = 1.0       # 0.5–1.0 合理偏低（回测 L3 的入选线）

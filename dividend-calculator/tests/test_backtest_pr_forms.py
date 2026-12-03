@@ -70,6 +70,21 @@ class TestUniverse:
             M.select_universe(["a"], {}, "top800")
 
 
+class TestTurnover:
+    def test_first_period_is_full(self):
+        assert M.turnover_ratio(set(), {"a", "b"}) == 1.0
+
+    def test_identical_pool_is_zero(self):
+        assert M.turnover_ratio({"a", "b"}, {"a", "b"}) == 0.0
+
+    def test_partial_replacement(self):
+        # 与引擎同口径：1 - |交集|/|并集| = 1 - 1/3（{"a","b"} vs {"b","c"}）
+        assert abs(M.turnover_ratio({"a", "b"}, {"b", "c"}) - 2 / 3) < 1e-12
+
+    def test_empty_current_pool_is_full_turnover(self):
+        assert M.turnover_ratio({"a"}, set()) == 1.0
+
+
 class TestStats:
     def test_geom_annual_annualizes_quarterly(self):
         """季度几何均值必须按每年 4 期换算；直接 acc**(1/n)-1 会得到每期值（约 2.4%）。"""
