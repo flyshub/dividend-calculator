@@ -7,10 +7,10 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232e5be6'/%3E%3Ctext x='16' y='22' font-size='17' text-anchor='middle' fill='%23fff' font-family='-apple-system,sans-serif'%3E息%3C/text%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
   <!-- BUILD：改任何 js/*.js 必须同步升版，否则旧缓存会与新 HTML 混用（fetchForward is not a function） -->
-  <script src="js/policy.js?v=20261126-2"></script>
-  <script src="js/calculator.js?v=20261126-2"></script>
-  <script src="js/datasources.js?v=20261126-2"></script>
-  <script src="js/app.js?v=20261126-2"></script>
+  <script src="js/policy.js?v=20261126-3"></script>
+  <script src="js/calculator.js?v=20261126-3"></script>
+  <script src="js/datasources.js?v=20261126-3"></script>
+  <script src="js/app.js?v=20261126-3"></script>
   <style>
     :root {
       color-scheme: light;
@@ -1518,10 +1518,12 @@
         item.classList.toggle('appl-item--active', item.dataset.kind === activeKind);
       });
 
-      // 行业适用性已并入适用性卡；底部警示条仅保留亏损股强警示
+      // 底部警示条：取数失败（数据缺口）优先，其次亏损股强警示（计算口径）
       const prWarning = document.getElementById('pr-warning');
-      if (d.is_loss_stock) {
-        prWarning.textContent = '该公司处于亏损状态，市赚率参考价值有限';
+      const prMsgs = (d.fetch_errors || []).slice();
+      if (d.is_loss_stock) prMsgs.push('该公司处于亏损状态，市赚率参考价值有限');
+      if (prMsgs.length) {
+        prWarning.textContent = prMsgs.join('；');
         prWarning.classList.remove('hidden');
       } else {
         prWarning.classList.add('hidden');
@@ -1914,6 +1916,7 @@
           stock_name: si.stock_name,
           stock_code: si.stock_code,
           dividend_total: di.total_dividend,
+          fetch_errors: data.fetch_errors || [],
         }));
         renderTsr(Object.assign({}, data.pr, {
           dividend_yield_before_tax: di.dividend_yield_before_tax,

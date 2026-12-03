@@ -35,3 +35,62 @@ test('forecastRowsFromPayload 空 payload → 取数失败', () => {
 test('forecastRowsFromPayload 缺 success 但带数据 → 按有数据处理', () => {
   assert.deepEqual(classify({ result: { data: [ROW] } }), [ROW]);
 });
+
+
+/* 复用 calculator.test.js 的 fetch mock 形态（datasources.js 内部用全局 fetch） */
+function mockFetch(jsonResult) {
+  const orig = global.fetch;
+  global.fetch = function () {
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(jsonResult) });
+  };
+  return orig;
+}
+
+/* ── 通用 datacenter 三分类（2026-12 东财 9701 事故）──
+ * 财务/现金流改为走 datacenterRowsFromPayload：失败必须 null，否则页面空白会被
+ * 读成"这家公司没有财报"。 */
+const classifyRows = DS.datacenterRowsFromPayload;
+
+test('datacenterRowsFromPayload 与 forecastRowsFromPayload 同语义', () => {
+  const cases = [
+    { success: true, code: 0, result: { data: [ROW] } },
+    { success: true, code: 0, result: null },
+    { success: false, code: 9201, message: '返回数据为空', result: null },
+    { success: false, code: 9701, message: '服务器繁忙', result: null },
+    null,
+  ];
+  for (const c of cases) {
+    assert.deepEqual(classifyRows(c), classify(c));
+  }
+});
+
+test('datacenterRowsFromPayload 9701 服务器繁忙 → null（不是空数组）', () => {
+  assert.equal(classifyRows({ success: false, code: 9701, message: '服务器繁忙', result: null }), null);
+});
+
+test('fetchFinancials：9701 响应 → null（页面据此提示取数失败）', async () => {
+  const orig = mockFetch({ success: false, code: 9701, message: '服务器繁忙', result: null });
+  try {
+    assert.equal(await DS.fetchFinancials('600519'), null);
+  } finally {
+    global.fetch = orig;
+  }
+});
+
+test('fetchFinancials：9201 响应 → []（真无数据，不提示故障）', async () => {
+  const orig = mockFetch({ success: false, code: 9201, message: '返回数据为空', result: null });
+  try {
+    assert.deepEqual(await DS.fetchFinancials('600519'), []);
+  } finally {
+    global.fetch = orig;
+  }
+});
+
+test('fetchCashflow：9701 响应 → null', async () => {
+  const orig = mockFetch({ success: false, code: 9701, message: '服务器繁忙', result: null });
+  try {
+    assert.equal(await DS.fetchCashflow('600519'), null);
+  } finally {
+    global.fetch = orig;
+  }
+});

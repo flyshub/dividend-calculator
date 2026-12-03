@@ -191,15 +191,21 @@
   var FORECAST_TIMEOUT_MS = 5000;
   var FORECAST_NO_DATA_CODE = 9201;  // 东财「返回数据为空」＝真·无覆盖，不是故障
 
-  /* 三分类（对齐 src/eastmoney_fetcher._forecast_rows_from_payload）：
-   * 东财对「无覆盖」与「服务端错误」都回 HTTP 200 + success=false，只能靠 code 区分。 */
-  function forecastRowsFromPayload(payload) {
+  /* 东财 datacenter 响应三分类（通用，对齐 src/eastmoney_fetcher._fetch_eastmoney_rows）：
+   * 有 data → 行数组；success=true 但空 / code 9201「返回数据为空」→ []（真无数据）；
+   * 其它 success=false（如 9701「服务器繁忙」）→ null（取数失败，页面必须提示，
+   * 不得静默当成"这家公司没有财报"）。 */
+  function datacenterRowsFromPayload(payload) {
     if (!payload) return null;
     var data = payload.result && payload.result.data;
     if (data && data.length) return data;
     if (payload.success === true) return [];
     if (payload.code === FORECAST_NO_DATA_CODE) return [];
     return null;
+  }
+
+  function forecastRowsFromPayload(payload) {
+    return datacenterRowsFromPayload(payload);
   }
 
   function fetchEarningsForecast(stockCode) {
@@ -235,10 +241,7 @@
     var url = 'https://datacenter.eastmoney.com/securities/api/data/v1/get?sortColumns=REPORT_DATE&sortTypes=-1' +
       '&pageSize=100&pageNumber=1&reportName=RPT_F10_FINANCE_MAINFINADATA&columns=ALL' +
       '&filter=(SECUCODE%3D%22' + secucode + '%22)';
-    return jsonFetch(url).then(function (d) {
-      var result = d.result;
-      return (result && result.data) || [];
-    });
+    return jsonFetch(url).then(datacenterRowsFromPayload);
   }
 
   /* ── 东财现金流量表（RPT_F10_FINANCE_GCASHFLOW，含 CONSTRUCT_LONG_ASSET 资本开支）── */
@@ -248,10 +251,7 @@
     var url = 'https://datacenter.eastmoney.com/api/data/v1/get?sortColumns=REPORT_DATE&sortTypes=-1' +
       '&pageSize=100&pageNumber=1&reportName=RPT_F10_FINANCE_GCASHFLOW&columns=ALL' +
       '&filter=(SECUCODE%3D%22' + secucode + '%22)';
-    return jsonFetch(url).then(function (d) {
-      var result = d.result;
-      return (result && result.data) || [];
-    });
+    return jsonFetch(url).then(datacenterRowsFromPayload);
   }
 
   /* ── 东财资产负债表（RPT_F10_FINANCE_GBALANCE，商誉警示用；#26）
@@ -407,6 +407,7 @@
     fetchEarningsForecast: fetchEarningsForecast,
     fetchRepurchaseRows: fetchRepurchaseRows,
     repurchaseRowsFromPayload: repurchaseRowsFromPayload,
+    datacenterRowsFromPayload: datacenterRowsFromPayload,
     forecastRowsFromPayload: forecastRowsFromPayload,
     fetchCashflow: fetchCashflow,
     fetchGoodwill: fetchGoodwill,

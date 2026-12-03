@@ -34,11 +34,17 @@
         /* 前瞻股息率的一致预期不在此等待：主结果先渲染，预测到达后二次填充（P0-5） */
       ]);
     }).then(function (results) {
+      /* 取数失败（null）与真无数据（[]）必须区分：失败要让页面明说，
+       * 否则财务空白会被读成"这家公司没有财报"（2026-12 东财 9701 事故） */
+      var fetchErrors = [];
+      if (results[2] == null) fetchErrors.push('财务数据取数失败（东财接口异常），ROE/市赚率暂不可用');
+      if (results[3] == null) fetchErrors.push('现金流数据取数失败，资本开支与 FCF 覆盖度降级');
       return computeFromRaw({
         quote: results[0],
         dividend_rows: results[1],
         financial_rows: results[2],
         cashflow_rows: results[3],
+        fetch_errors: fetchErrors,
         industry: results[4] || '未知行业',
         price_change_1y: results[5],
         top10_holding: results[6],
@@ -217,6 +223,8 @@
         industry: industry,
       },
       sustainability: sustainability,
+      /* 主结果阶段的取数失败（UI-only 提示，不参与 JS/Python 对账字段） */
+      fetch_errors: raw.fetch_errors || [],
       /* 页面非阻塞取数用：预测到达后按同一套输入计算（不进入上面的 JSON 字段） */
       forward_inputs: forwardInputs,
     };

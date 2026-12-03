@@ -199,7 +199,7 @@ CSV/JSON 按 **90 天保留周期**自动清理；DB 快照表**不做时间裁�
 - 东财 datacenter HTTP 接口对海外 IP 限流，CI（GitHub Actions 海外 runner）访问易超时：所有 requests 调用须带重试（3 次退避 + 30s 读取超时），参考 `scripts/verify_js_vs_python.py` 的 `_get()` 统一会话
 - 腾讯 fqkline 接口全球可用，走势图数据源首选
 - **腾讯 fqkline 域名必须带 `web.`**（`web.ifzq.gtimg.cn`）：裸 `ifzq.gtimg.cn` 对脚本 UA 返回 **501 + JS 跳转页**（2026-12 实测，表现为「Expecting value: line 1 column 1」，全量取数会整批失败）
-- **东财 datacenter 两个前缀不等价**：`RPT_F10_FINANCE_MAINFINADATA`（财务）只在 `/securities/api/data/v1/get` 可用，`/api/data/v1/get` 稳定返回 `success=false, code=9701「服务器繁忙」`（2026-12 实测）。`_fetch_eastmoney_rows` 的契约是**失败 → None、真无数据 → []**，`[]` 绝不能被当成「公司没财报」
+- **东财 datacenter 两个前缀不等价**：`RPT_F10_FINANCE_MAINFINADATA`（财务）只在 `/securities/api/data/v1/get` 可用，`/api/data/v1/get` 稳定返回 `success=false, code=9701「服务器繁忙」`（2026-12 实测）。`_fetch_eastmoney_rows` 的契约是**失败 → None、真无数据 → []**，`[]` 绝不能被当成「公司没财报」；浏览器端同一契约在 `datasources.js::datacenterRowsFromPayload`（页面在 `fetch_errors` 里明示取数失败）。**别再手拼 datacenter URL**：`verify_js_vs_python.py` 曾自己拼 `/api/` + pageSize=100，页面坏的同时 verify 报「财务数据为空」，两处都是同一原因——统一复用 `eastmoney_fetcher` 的实现
 - 半年报除权日通常在 9-12 月，要用除权日而非公告日推断财年
 - A+H 股必须用总股本（腾讯 Index 73），不能用流通股本（Index 72）
 - F10 财务分析表格第一列通常是 Q1 数据（非年报），解析时需过滤到仅 12-31

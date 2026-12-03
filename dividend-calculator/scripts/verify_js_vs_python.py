@@ -132,14 +132,14 @@ def fetch_dividend_rows(code: str) -> list:
     return _apply_dividend_fixes(rows, code)
 
 
-def fetch_financial_rows(code: str) -> list:
-    market = ".SH" if code.startswith("6") else ".SZ"
-    url = ("https://datacenter.eastmoney.com/api/data/v1/get?sortColumns=REPORT_DATE&sortTypes=-1"
-           f"&pageSize=100&pageNumber=1&reportName=RPT_F10_FINANCE_MAINFINADATA&columns=ALL"
-           f'&filter=(SECUCODE%3D%22{code}{market}%22)')
-    r = _get(url)
-    d = r.json()
-    return (d.get("result") or {}).get("data") or []
+def fetch_financial_rows(code: str):
+    """复用生产实现：/securities/ 前缀 + None=取数失败/[]=真无数据（2026-12 东财 9701）。
+
+    早期此处自己拼 /api/data/v1/get + pageSize=100，东财收紧后稳定返回
+    success=false code=9701，于是 verify 永远报「财务数据为空」而页面同样空白。
+    """
+    from src.eastmoney_fetcher import fetch_financial_rows as _f
+    return _f(code)
 
 
 def fetch_industry(code: str) -> str:
@@ -154,14 +154,10 @@ def fetch_industry(code: str) -> str:
     return rows[0].get("EM2016") or rows[0].get("INDUSTRYCSRC1") or "未知行业"
 
 
-def fetch_cashflow_rows(code: str) -> list:
-    market = ".SH" if code.startswith("6") else ".SZ"
-    url = ("https://datacenter.eastmoney.com/api/data/v1/get?sortColumns=REPORT_DATE&sortTypes=-1"
-           f"&pageSize=100&pageNumber=1&reportName=RPT_F10_FINANCE_GCASHFLOW&columns=ALL"
-           f'&filter=(SECUCODE%3D%22{code}{market}%22)')
-    r = _get(url)
-    d = r.json()
-    return (d.get("result") or {}).get("data") or []
+def fetch_cashflow_rows(code: str):
+    """复用生产实现（None=取数失败、[]=无该表，如银行）。"""
+    from src.eastmoney_fetcher import fetch_cashflow_rows as _f
+    return _f(code)
 
 
 def fetch_forecast_rows(code: str):
