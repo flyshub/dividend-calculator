@@ -505,3 +505,47 @@ class TestDefaults:
         # TSR 列插在 ROE% 之后、总市值(亿) 之前（Q7-A：双端同序）
         assert FIELDS.index("股东总回报率%") == FIELDS.index("ROE%") + 1
         assert FIELDS[FIELDS.index("股东总回报率%") + 1] == "总市值(亿)"
+
+
+class TestWideProfileSkipPr:
+    """宽口径（skip_pr=True）：PR 仍计算展示，但不参与去留。
+
+    依据 V4 §3.1：高股息池内任何 PR 过滤都降低年化收益（② 单层 10.83%
+    → 加 PR≤1 后 7.3%）。宽口径 = ①②④。
+    """
+
+    def _candidate(self, zone="高估"):
+        c = FunnelCandidate(code="600001",
+                            quote=QuoteSnapshot(code="600001", name="测试", price=10.0,
+                                                total_shares=1e9, market_cap=1e10, source="腾讯"),
+                            dividend=DividendSnapshot(code="600001", real_yield=8.0, ttm_yield=8.0,
+                                                      real_yield_year="2025", ttm_period="p",
+                                                      total_dividend=8e8, ttm_dividend=8e8,
+                                                      dividend_source="东财"))
+        return c, PrValuation(pr=4.0, valuation_zone=zone)
+
+    def test_high_pr_passes_and_keeps_pr_value(self):
+        c, val = self._candidate()
+        res = run_funnel([c], FunnelConfig(skip_pr=True),
+                         evaluate_pr=lambda _c: val,
+                         evaluate_sustainability=lambda _c: "可持续")
+        assert len(res.candidates) == 1
+        assert res.candidates[0].pr == 4.0, "PR 仍要写入输出列供展示"
+        assert res.candidates[0].valuation_zone == "高估"
+        assert res.pr_reject_reasons == {}
+
+    def test_same_candidate_rejected_under_strict(self):
+        c, val = self._candidate()
+        res = run_funnel([c], FunnelConfig(),
+                         evaluate_pr=lambda _c: val,
+                         evaluate_sustainability=lambda _c: "可持续")
+        assert res.candidates == []
+        assert res.pr_reject_reasons == {"高估": 1}
+
+    def test_stage_counts_still_reports_third_stage(self):
+        c, val = self._candidate()
+        res = run_funnel([c], FunnelConfig(skip_pr=True),
+                         evaluate_pr=lambda _c: val,
+                         evaluate_sustainability=lambda _c: "不可持续")
+        assert res.stage_counts[2] == 1, "③ 通过数（宽口径=可估值数）"
+        assert res.stage_counts[3] == 0, "④ 仍会淘汰"

@@ -274,3 +274,53 @@ class TestWriteCsv:
         assert f.exists()
         header = f.read_text(encoding="utf-8").strip()
         assert header == ",".join(FIELDS)
+
+
+class TestDualProfile:
+    """双口径：一次运行产出 strict（①②③④）与 loose（①②④）两套结果。
+
+    依据 V4 §3.1：宽口径不应用 PR 过滤，但 PR 值仍要输出供页面对照。
+    """
+
+    @patch("src.screener._load_stock_list", return_value=["600900"])
+    @patch("src.screener_quotes.fetch_all_quotes")
+    @patch("src.screener_sustainability.make_sustainability_evaluator")
+    def test_loose_keeps_high_pr_candidate(self, mock_sus, mock_fetch, mock_list, tmp_path):
+        """同一只股票 PR=6（高估）：严格口径淘汰、宽口径保留，PR 值仍写出。"""
+        cache = ScreenerCache(tmp_path / "s.db")
+        cache.upsert_quote(QuoteSnapshot(
+            code="600900", name="长江电力", price=10, pe_ttm=30.0, pb=1.0,
+            total_shares=1e9, market_cap=1e10, quote_time="", source="腾讯"))
+        cache.upsert_finance(FinanceSnapshot(
+            code="600900", roe_latest=5.0, roe_period="2025年报",
+            net_profit_annual=1e9, payout_ratio=0.5, finance_source="东财"))
+        cache.upsert_dividend(DividendSnapshot(
+            code="600900", real_yield=6.0, ttm_yield=6.5, real_yield_year="2025",
+            ttm_period="p", total_dividend=6e8, ttm_dividend=6.5e8,
+            dividend_source="东财"))
+        mock_fetch.side_effect = lambda codes, cache=None: [
+            cache.get_quote(c) for c in codes if cache.get_quote(c) is not None]
+        mock_sus.return_value = lambda candidate: "可持续"
+
+        strict = run_screener(cache, refresh_quotes=True, with_forward=False, skip_pr=False)
+        loose = run_screener(cache, refresh_quotes=False, with_forward=False, skip_pr=True)
+
+        assert strict.candidates == [], "PR 6.0 属高估，严格口径应淘汰"
+        assert strict.pr_reject_reasons.get("高估") == 1
+        assert len(loose.candidates) == 1, "宽口径不看 PR，②④ 通过即入选"
+        assert loose.candidates[0].pr == 6.0, "宽口径仍要计算 PR 供展示"
+        assert loose.candidates[0].valuation_zone == "高估"
+
+    def test_memo_evaluator_calls_once_per_code(self):
+        from src.screener import _memo_forward_evaluator
+        calls = []
+
+        def ev(c):
+            calls.append(c.code)
+            return "sentinel-" + c.code
+        memo = _memo_forward_evaluator(ev)
+        c1, c2 = SimpleNamespace(code="600900"), SimpleNamespace(code="600987")
+        assert memo(c1) == "sentinel-600900"
+        assert memo(c1) == "sentinel-600900"
+        assert memo(c2) == "sentinel-600987"
+        assert calls == ["600900", "600987"]

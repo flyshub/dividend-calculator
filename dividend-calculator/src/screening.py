@@ -46,6 +46,10 @@ class FunnelConfig:
     min_real: float = DEFAULT_MIN_REAL
     pr_zone: Sequence[str] = DEFAULT_PR_ZONE
     sus_verdict: Sequence[str] = DEFAULT_SUS_VERDICT
+    # 宽口径（2026-12 V4 回测后新增）：跳过 ③ 的 PR 过滤。
+    # PR 仍会计算并写入输出（供页面展示/对照），只是不参与去留。
+    # 依据：V4 §3.1 —— 相对 ② 单层，任何 PR 过滤都降低年化收益。
+    skip_pr: bool = False
 
 
 @dataclass
@@ -164,7 +168,8 @@ def run_funnel(
       ① 行情可用：quote.price / total_shares / market_cap 均为正
       ② real_yield_now > min_real 且 ttm_yield_now > min_ttm（严格 >）；
          total/ttm_dividend 缺失时回退快照旧值（仅缺失回退，非 0）
-      ③ valuation_zone ∈ pr_zone（由 evaluate_pr 计算）
+      ③ valuation_zone ∈ pr_zone（由 evaluate_pr 计算）；skip_pr=True 时
+         PR 仍计算并展示，但不参与去留（宽口径）
       ④ verdict ∈ sus_verdict（由 evaluate_sustainability 计算）
     """
     stage_counts = [0, 0, 0, 0]
@@ -215,11 +220,16 @@ def run_funnel(
         c.pr, c.valuation_zone = val.pr, val.valuation_zone
         if val.industry:
             c.industry = val.industry
-        if c.valuation_zone not in config.pr_zone:
-            pr_reject_reasons[c.valuation_zone] = pr_reject_reasons.get(c.valuation_zone, 0) + 1
-            continue
-        c.pass_pr = True
-        stage_counts[2] += 1
+        if config.skip_pr:
+            # 宽口径：PR 仅展示，不参与去留（依据 V4 §3.1：高股息池内 PR 过滤降低收益）
+            c.pass_pr = True
+            stage_counts[2] += 1
+        else:
+            if c.valuation_zone not in config.pr_zone:
+                pr_reject_reasons[c.valuation_zone] = pr_reject_reasons.get(c.valuation_zone, 0) + 1
+                continue
+            c.pass_pr = True
+            stage_counts[2] += 1
 
         # ④ 可持续性（评估由数据获取层注入）
         sus = as_sus_evaluation(evaluate_sustainability(c))

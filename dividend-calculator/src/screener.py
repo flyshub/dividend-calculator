@@ -69,6 +69,7 @@ def run_screener(
     limit: int = 0,
     with_forward: bool = True,
     forward_evaluator=None,
+    skip_pr: bool = False,
 ) -> FunnelResult:
     """四级漏斗主流程（编排 + 数据获取），判定语义集中在 src.screening.run_funnel。
 
@@ -107,14 +108,18 @@ def run_screener(
     result = run_funnel(
         universe,
         FunnelConfig(min_ttm=min_ttm, min_real=min_real,
-                     pr_zone=tuple(pr_zone), sus_verdict=tuple(sus_verdict)),
+                     pr_zone=tuple(pr_zone), sus_verdict=tuple(sus_verdict),
+                     skip_pr=skip_pr),
         evaluate_sustainability=sus_evaluator,
     )
 
     n1, n2, n3, n4 = result.stage_counts
     print(f"漏斗① 行情可用: {n1} 只", file=sys.stderr)
     print(f"漏斗② 真实股息率>{min_real}%: {n2} 只", file=sys.stderr)
-    print(f"漏斗③ PR {pr_zone}: {n3} 只", file=sys.stderr)
+    if skip_pr:
+        print(f"漏斗③ 未启用（宽口径，PR 仅展示）: {n3} 只可估值", file=sys.stderr)
+    else:
+        print(f"漏斗③ PR {pr_zone}: {n3} 只", file=sys.stderr)
     if result.pr_reject_reasons:
         detail = "、".join(f"{k} {v} 只" for k, v in
                           sorted(result.pr_reject_reasons.items(), key=lambda kv: -kv[1]))
@@ -161,21 +166,24 @@ def run_screener(
 
 # 默认 CSV 导出目录（data/screener/，自动创建）
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "data" / "screener"
+# 宽口径（①②④，不含 PR 过滤）独立目录，产物与主口径并行、互不覆盖
+LOOSE_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "data" / "screener_loose"
 
 
-def write_csv(rows: List[dict], output: str):
+def write_csv(rows: List[dict], output: str, out_dir: Path = None):
     """写 CSV。
 
     output 为空 → 自动导出到 data/screener/screener_<时间戳>.csv（新建目录）。
     output 为路径 → 写入指定路径。
     output 为 '-' → stdout。
     """
-    # 自动导出：data/screener/ 目录 + 时间戳文件名
+    # 自动导出：data/screener/（或宽口径目录）+ 时间戳文件名
     if output == "":
         import datetime
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        output = str(DEFAULT_OUTPUT_DIR / f"screener_{ts}.csv")
+        target = Path(out_dir) if out_dir else DEFAULT_OUTPUT_DIR
+        target.mkdir(parents=True, exist_ok=True)
+        output = str(target / f"screener_{ts}.csv")
 
     if not rows:
         print("无符合条件的股票", file=sys.stderr)
@@ -197,15 +205,29 @@ def write_csv(rows: List[dict], output: str):
         w.writerows(rows)
 
 
+def _memo_forward_evaluator(evaluator):
+    """两套口径复用同一份前瞻结果：同一代码只请求一次一致预期。"""
+    memo = {}
+
+    def wrapped(candidate):
+        if candidate.code not in memo:
+            memo[candidate.code] = evaluator(candidate)
+        return memo[candidate.code]
+    return wrapped
+
+
 def main():
     parser = argparse.ArgumentParser(description="全 A 股息率+市赚率+可持续性选股器")
     parser.add_argument("--output", default="", help="CSV 输出路径（默认 data/screener/screener_<时间戳>.csv；'-'=stdout）")
+    parser.add_argument("--profile", choices=["strict", "loose", "both"], default="strict",
+                        help="strict=现网口径 ①②③④（默认）；loose=宽口径 ①②④（PR 仅展示）；"
+                             "both=一次运行产出两套（省一次行情拉取）")
     parser.add_argument("--min-ttm-yield", type=float, default=DEFAULT_MIN_TTM,
                         help=f"TTM 股息率阈值（默认 {DEFAULT_MIN_TTM:g}）")
     parser.add_argument("--min-real-yield", type=float, default=DEFAULT_MIN_REAL,
                         help=f"真实股息率阈值（默认 {DEFAULT_MIN_REAL:g}）")
     parser.add_argument("--pr-zone", nargs="+", default=list(DEFAULT_PR_ZONE),
-                        help=f"保留的估值区间（默认 {' '.join(DEFAULT_PR_ZONE)}）")
+                        help=f"保留的估值区间（默认 {' '.join(DEFAULT_PR_ZONE)}；宽口径不使用）")
     parser.add_argument("--sus-verdict", nargs="+", default=list(DEFAULT_SUS_VERDICT),
                         help=f"保留的可持续性结论（默认 {' '.join(DEFAULT_SUS_VERDICT)}）")
     parser.add_argument("--refresh", choices=["quotes", "dividend", "all", "none"],
@@ -215,19 +237,35 @@ def main():
                         help="跳过前瞻股息率估算（离线调试用；默认对入选行逐只取一致预期）")
     args = parser.parse_args()
 
+    if args.profile in ("loose", "both") and args.output:
+        parser.error("--output 只适用于 --profile strict；两套产物请用各自的默认目录")
+
     cache = ScreenerCache()
-    result = run_screener(
-        cache,
-        min_ttm=args.min_ttm_yield,
-        min_real=args.min_real_yield,
-        pr_zone=tuple(args.pr_zone),
-        sus_verdict=tuple(args.sus_verdict),
-        refresh_quotes=args.refresh in ("quotes", "all"),
-        limit=args.limit,
-        with_forward=not args.no_forward,
-    )
-    rows = build_output_rows(result)
-    write_csv(rows, args.output)
+    profiles = ["strict", "loose"] if args.profile == "both" else [args.profile]
+    shared_forward = None
+    if args.profile == "both" and not args.no_forward:
+        from src.screener_forward import make_forward_evaluator
+        shared_forward = _memo_forward_evaluator(make_forward_evaluator(cache))
+
+    for i, profile in enumerate(profiles):
+        loose = profile == "loose"
+        if len(profiles) > 1:
+            print(f"\n=== 口径 {profile}（{'①②④' if loose else '①②③④'}）===", file=sys.stderr)
+        result = run_screener(
+            cache,
+            min_ttm=args.min_ttm_yield,
+            min_real=args.min_real_yield,
+            pr_zone=tuple(args.pr_zone),
+            sus_verdict=tuple(args.sus_verdict),
+            # 两套口径共用同一次行情刷新：第二遍读缓存即可
+            refresh_quotes=args.refresh in ("quotes", "all") and i == 0,
+            limit=args.limit,
+            with_forward=not args.no_forward,
+            forward_evaluator=shared_forward,
+            skip_pr=loose,
+        )
+        rows = build_output_rows(result)
+        write_csv(rows, args.output, out_dir=LOOSE_OUTPUT_DIR if loose else DEFAULT_OUTPUT_DIR)
     return 0
 
 

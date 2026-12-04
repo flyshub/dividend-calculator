@@ -60,14 +60,15 @@ def _csv_date(path: Path):
     return None
 
 
-def collect_csvs(cutoff_date: str) -> list:
+def collect_csvs(cutoff_date: str, csv_dir: Path = None) -> list:
     """收集保留期内的 CSV，物理删除过期的（保留策略：git 可恢复，见设计文档）。
 
     cutoff_date: 'YYYY-MM-DD'，文件日期 < cutoff 视为过期删除。解析失败的文件跳过不删
     （宁留不误删，数据铁律）。
     """
     csvs = []
-    for c in sorted(CSV_DIR.glob("screener_*.csv")):
+    # 默认取模块全局，测试可 monkeypatch（默认参数会在 def 时绑定，故不写成默认值）
+    for c in sorted(Path(csv_dir or CSV_DIR).glob("screener_*.csv")):
         date_str = _csv_date(c)
         if date_str is None:
             print(f"⚠ 无法解析日期，跳过: {c.name}", file=sys.stderr)
@@ -150,16 +151,23 @@ def main(argv: list = None):
     parser = argparse.ArgumentParser(description="选股器 CSV → Pages JSON（含保留期清理）")
     parser.add_argument("--retention-days", type=int, default=RETENTION_DAYS,
                         help="保留最近 N 天的 CSV/按日 JSON（默认 90）")
+    parser.add_argument("--csv-dir", default=None,
+                        help="CSV 来源目录（默认 data/screener）")
+    parser.add_argument("--out-dir", default=None,
+                        help="JSON 输出目录（默认 site/screener；宽口径用 site/screener/loose）")
     # argv=None 时用 sys.argv[1:]（CLI）；测试传 [] 避免读到 pytest 参数
     args = parser.parse_args([] if argv is None else argv)
 
-    if not CSV_DIR.exists():
-        print(f"✘ 缺少 {CSV_DIR}", file=sys.stderr)
+    # 默认值在调用时取模块全局，测试可用 monkeypatch 覆盖（既有测试依赖这一点）
+    csv_dir = Path(args.csv_dir) if args.csv_dir else CSV_DIR
+    out_dir = Path(args.out_dir) if args.out_dir else SITE_DIR
+    if not csv_dir.exists():
+        print(f"✘ 缺少 {csv_dir}", file=sys.stderr)
         return 1
 
     # 收集保留期内 CSV（物理删除过期的），按日期聚合
     cutoff = (date.today() - timedelta(days=args.retention_days)).isoformat()
-    csvs = collect_csvs(cutoff)
+    csvs = collect_csvs(cutoff, csv_dir=csv_dir)
     if not csvs:
         print("✘ 无 CSV 结果（保留期内无数据）", file=sys.stderr)
         return 1
@@ -175,9 +183,9 @@ def main(argv: list = None):
         return 1
 
     # 单一产物目录（GitHub Pages 与本地 Web 共用 site/）
-    history = write_json_files(SITE_DIR, by_date)
+    history = write_json_files(out_dir, by_date)
 
-    print(f"✓ 导出 {len(history)} 个日期到 {SITE_DIR}")
+    print(f"✓ 导出 {len(history)} 个日期到 {out_dir}")
     print(f"  latest: {history[-1]['date']}（{history[-1]['count']} 只）")
     for h in history:
         print(f"  {h['date']}: {h['count']} 只")

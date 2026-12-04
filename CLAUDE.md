@@ -147,6 +147,21 @@ CSV/JSON 按 **90 天保留周期**自动清理；DB 快照表**不做时间裁�
 
 改 CSV/JSON 保留天数时，需同时更新 `export_screener_json.py` 的 `RETENTION_DAYS` 与此处文档。Release 备份的 7 天窗口在 `screener_daily.yml` 的 Upload 步（`cutoff=date -u -d '7 days ago'`），改窗口时同步改此处文档。
 
+### 双口径选股（strict / loose）
+
+同一次运行产出两套结果，判据只在 ③ 不同：
+
+| 口径 | 漏斗 | 产物（CSV → JSON） | 页面 |
+| --- | --- | --- | --- |
+| strict（现网） | ①②③④ | `data/screener/` → `site/screener/` | `site/screener.html` |
+| loose（宽口径） | ①②④（PR 仅展示） | `data/screener_loose/` → `site/screener/loose/` | `site/screener_loose.html` |
+
+- CLI：`python -m src.screener --profile both`（每日任务用这个，一次行情拉取跑两套；`strict`/`loose` 单跑亦可）
+- 两套 CSV **列定义完全相同**（`screening.FIELDS`），页面共用 `screener_render.js`；唯一差别是宽口径页面多一个前瞻下滑徽标与「按前瞻排序」切换
+- 宽口径去 PR 的依据：`docs/BACKTEST_REPORT_V4.md` §3.1（② 单层年化 10.83% → 加 PR≤1 后 7.3%）。PR 值仍写进产物供对照，**不参与筛选**
+- 导出：`export_screener_json.py --csv-dir data/screener_loose --out-dir site/screener/loose`；保留期按目录各自执行
+- 本地验证别直接跑默认导出：它会按 90 天保留期**删除** `data/screener/` 里的历史 CSV（2026-12 实测会把 8 月的已跟踪文件删掉）。验证请用临时目录
+
 ### 选股输出契约（CSV / 按日 JSON）
 
 - **列清单单点 = `screening.FIELDS`**（当前 17 列，含紧跟「真实股息率%」的前瞻三列）。CSV 与 `site/screener/*.json` 同源同序；页面列序另有两处（`screener.html` 的 `<th>`、`screener_render.js::rowHtml`）。改列必须同步：`FIELDS` → `export_screener_json.py`（`NUMERIC` + 历史表头白名单，旧 CSV 仍可导出）→ 页面两处 → `?v=` 版本戳。历史按日 JSON 缺新列时渲染「—」，不回溯补算。

@@ -170,7 +170,10 @@
           <p class="subtitle">全 A 高股息 + 低估 + 可持续性筛选（TTM/真实股息率 &gt;5%，市赚率 PR≤<span data-policy="fair_low" data-format="int">1</span>）</p>
         </div>
       </div>
-      <a href="index.html" class="back-link">← 返回计算器</a>
+      <div style="display:flex;gap:var(--sp-3);align-items:center;">
+        <a href="screener_loose.html" class="back-link">宽口径（不含 PR）</a>
+        <a href="index.html" class="back-link">← 返回计算器</a>
+      </div>
     </header>
 
     <div class="toolbar">
@@ -221,7 +224,7 @@
   </main>
 
   <script src="js/policy.js?v=20261124-5"></script>
-  <script src="js/screener_render.js?v=20261126-4"></script>
+  <script src="js/screener_render.js?v=20261126-5"></script>
   <script>
     // 仿 datasources.js 的 jsonFetch 模式（同源 fetch JSON）
     function jsonFetch(url) {

@@ -258,3 +258,27 @@ test('rowHtml 前瞻列紧跟真实股息率（第 4 列）', () => {
   assert.ok(realIdx !== -1 && fwdIdx !== -1 && susIdx !== -1);
   assert.ok(realIdx < fwdIdx && fwdIdx < susIdx, '列序：真实股息率 → 前瞻 → 可持续性');
 });
+
+test('forwardDeltaBadge 仅在宽口径页面启用，且只标注下滑 >1.5pp', () => {
+  const dropping = { '真实股息率%': 6.82, '前瞻股息率%': 2.84 };
+  assert.ok(R.forwardDeltaBadge(dropping).includes('↓4.0'));
+  assert.ok(R.forwardDeltaBadge(dropping).includes('股息率可能下滑'));
+
+  const small = { '真实股息率%': 6.0, '前瞻股息率%': 5.0 };   // -1.0pp，不触发
+  assert.equal(R.forwardDeltaBadge(small), '');
+
+  const rising = { '真实股息率%': 5.4, '前瞻股息率%': 7.8 };
+  assert.equal(R.forwardDeltaBadge(rising), '');
+
+  const missing = { '真实股息率%': 6.0, '前瞻股息率%': '' };
+  assert.equal(R.forwardDeltaBadge(missing), '');
+});
+
+test('rowHtml 默认不渲染前瞻徽标（主页面零变化）', () => {
+  const r = { '代码': '600873', '名称': '梅花生物', '真实股息率%': 6.82, '前瞻股息率%': 2.84,
+              '前瞻财年': 2026, '前瞻状态': 'ok', '可持续性': '可持续', '估值区间': '合理',
+              '市赚率PR': 0.9, 'ROE%': 12, '股东总回报率%': 8, '总市值(亿)': 300,
+              'TTM股息率%': 6.8, '行业': '食品饮料', '数据来源': '东财' };
+  assert.ok(!R.rowHtml(r).includes('fbadge'));
+  assert.ok(R.rowHtml(r, { showForwardDelta: true }).includes('fbadge'));
+});

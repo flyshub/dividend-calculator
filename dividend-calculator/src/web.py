@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 STATIC_DIR = project_root / "site"
 INDEX_FILE = STATIC_DIR / "index.html"
 SCREENER_FILE = STATIC_DIR / "screener.html"
+SCREENER_LOOSE_FILE = STATIC_DIR / "screener_loose.html"
 
 
 def serialize_pr_result(result: PRResult) -> dict:
@@ -85,14 +86,24 @@ class DividendRequestHandler(BaseHTTPRequestHandler):
             self._send_file(SCREENER_FILE, "text/html; charset=utf-8")
             return
 
+        if parsed_url.path == "/screener_loose.html":
+            self._send_file(SCREENER_LOOSE_FILE, "text/html; charset=utf-8")
+            return
+
         if parsed_url.path == "/portfolio.html":
             self._send_file(STATIC_DIR / "portfolio.html", "text/html; charset=utf-8")
             return
 
         if parsed_url.path.startswith("/screener/"):
             # 选股结果 JSON（site/screener/，与 GitHub Pages 同源）
-            rel = Path(parsed_url.path).name
-            self._send_file(STATIC_DIR / "screener" / rel, "application/json; charset=utf-8")
+            # 宽口径在子目录 /screener/loose/，用相对路径保留目录层级
+            rel = parsed_url.path[len("/screener/"):]
+            base = (STATIC_DIR / "screener").resolve()
+            target = (base / rel).resolve()
+            if not str(target).startswith(str(base)):
+                self._send_json(404, {"success": False, "error": "路径非法"})
+                return
+            self._send_file(target, "application/json; charset=utf-8")
             return
 
         if parsed_url.path.startswith("/js/"):

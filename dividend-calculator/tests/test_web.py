@@ -392,3 +392,10 @@ class TestForwardYieldRoute:
             body = json.loads(r.read().decode("utf-8"))
 
         assert body["data"]["forward"] is None
+
+
+def test_serves_loose_screener_page_and_nested_json():
+    """宽口径页面与其子目录 JSON 都要能本地访问（GitHub Pages 同构）。"""
+    from src.web import SCREENER_LOOSE_FILE, STATIC_DIR
+    assert SCREENER_LOOSE_FILE.exists(), "site/screener_loose.html 应存在"
+    assert (STATIC_DIR / "screener").exists()

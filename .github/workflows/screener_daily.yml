@@ -51,7 +51,10 @@ jobs:
         continue-on-error: true
         run: |
           if [ -f data/screener.db ]; then
-            python -m src.screener --refresh quotes
+            # --profile both：一次行情拉取产出两套口径
+            #   strict → data/screener/（①②③④，现网）
+            #   loose  → data/screener_loose/（①②④，不含 PR 过滤，V4 回测依据）
+            python -m src.screener --refresh quotes --profile both
           else
             echo "缺少 seed screener.db，无法运行"
             exit 1
@@ -63,7 +66,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dividend-calculator/data/screener/
+          git add dividend-calculator/data/screener/ dividend-calculator/data/screener_loose/
           if git diff --cached --quiet; then
             echo "No CSV changes"
           else
@@ -78,7 +81,11 @@ jobs:
         id: export_json
         working-directory: dividend-calculator
         continue-on-error: true
-        run: python scripts/export_screener_json.py
+        run: |
+          python scripts/export_screener_json.py
+          python scripts/export_screener_json.py \
+            --csv-dir data/screener_loose \
+            --out-dir site/screener/loose
 
       # 提交 JSON（site/ 不被 gitignore，正常 add）
       - name: Commit & push screener JSON

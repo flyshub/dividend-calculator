@@ -101,6 +101,22 @@
   /* #157 前瞻股息率列：数字 + 目标财年/口径提示（仅展示，不参与漏斗判据）。
    * 口径 = 下一财年一致预期 EPS × 近 3 年支付率中位数 ÷ 现价（税前，模型估算）。
    * 不可估与历史 JSON 无该列 → —，不填 0（数据铁律）。 */
+  /* 前瞻下滑徽标（仅宽口径页面启用）：前瞻比真实低 >1.5pp 时提示「高股息正在消失」。
+   * 阈值 1.5pp 取当前池中位差（-0.54pp）的约 3 倍，避免噪音；只展示、不筛选。 */
+  var FORWARD_DROP_PP = 1.5;
+
+  function forwardDeltaBadge(r) {
+    var real = r['真实股息率%'];
+    var fwd = r['前瞻股息率%'];
+    if (real == null || fwd == null || real === '' || fwd === '') return '';
+    var d = Number(fwd) - Number(real);
+    if (!(d <= -FORWARD_DROP_PP)) return '';
+    return '<span class="fbadge" title="前瞻 ' + esc(String(Number(fwd).toFixed(2))) +
+      '% vs 真实 ' + esc(String(Number(real).toFixed(2))) + '%（差 ' +
+      esc(d.toFixed(2)) + 'pp）：下一财年股息率可能下滑">↓' +
+      esc(Math.abs(d).toFixed(1)) + '</span>';
+  }
+
   function forwardCell(r) {
     var y = fmtNum(r['前瞻股息率%'], 2);
     var year = r['前瞻财年'];
@@ -119,11 +135,12 @@
 
   // 单行渲染（行字段拼接，返回值拼进 innerHTML；字符串列已 esc）
   // 列序须与 site/screener.html 的 <th> 表头一致
-  function rowHtml(r) {
+  function rowHtml(r, opts) {
+    opts = opts || {};
     return '<td>' + esc(r['代码']) + '</td>' +
       '<td>' + esc(r['名称']) + '</td>' +
       '<td class="num yield">' + fmtNum(r['真实股息率%'], 2) + '</td>' +
-      forwardCell(r) +
+      forwardCell(r) + (opts.showForwardDelta ? forwardDeltaBadge(r) : '') +
       '<td>' + susBadge(esc(r['可持续性'])) + susNote(r) + '</td>' +
       divTrendCell(r) +
       '<td>' + zoneBadge(esc(r['估值区间'])) + '</td>' +
@@ -136,5 +153,5 @@
       '<td>' + esc(r['数据来源']) + '</td>';
   }
 
-  return { esc: esc, fmtNum: fmtNum, zoneBadge: zoneBadge, susBadge: susBadge, noteBadge: noteBadge, prNote: prNote, susNote: susNote, tsrNote: tsrNote, divTrendCell: divTrendCell, forwardReason: forwardReason, forwardCell: forwardCell, rowHtml: rowHtml };
+  return { esc: esc, fmtNum: fmtNum, zoneBadge: zoneBadge, susBadge: susBadge, noteBadge: noteBadge, prNote: prNote, susNote: susNote, tsrNote: tsrNote, divTrendCell: divTrendCell, forwardReason: forwardReason, forwardCell: forwardCell, forwardDeltaBadge: forwardDeltaBadge, rowHtml: rowHtml };
 }));
