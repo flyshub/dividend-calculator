@@ -324,3 +324,36 @@ class TestDualProfile:
         assert memo(c1) == "sentinel-600900"
         assert memo(c2) == "sentinel-600987"
         assert calls == ["600900", "600987"]
+
+
+class TestProfileBothCli:
+    """CLI 契约：--profile both 一次运行写两套 CSV 到各自目录（S3/S4）。"""
+
+    def test_main_writes_two_csv_dirs(self, monkeypatch):
+        import sys as _sys
+        import src.screener as sc
+
+        calls = []
+
+        class _Cache:
+            def __init__(self, *a, **kw):
+                pass
+
+        sentinel = SimpleNamespace(candidates=[])
+        monkeypatch.setattr(sc, "ScreenerCache", _Cache)
+        monkeypatch.setattr(sc, "run_screener", lambda cache, **kw: (
+            calls.append(("run", kw.get("skip_pr"), kw.get("refresh_quotes"))) or sentinel))
+        monkeypatch.setattr(sc, "build_output_rows", lambda r: [{"代码": "600900"}])
+        monkeypatch.setattr(sc, "write_csv", lambda rows, out, out_dir=None: (
+            calls.append(("write", str(out_dir)))))
+
+        monkeypatch.setattr(_sys, "argv",
+                            ["screener", "--profile", "both", "--refresh", "quotes"])
+        assert sc.main() == 0
+
+        runs = [c for c in calls if c[0] == "run"]
+        assert runs == [("run", False, True), ("run", True, False)], \
+            "两套口径：先 strict（刷新行情）、后 loose（读缓存）"
+        writes = [c[1] for c in calls if c[0] == "write"]
+        assert len(writes) == 2 and writes[0] != writes[1]
+        assert writes[0].endswith("data/screener") and writes[1].endswith("data/screener_loose")

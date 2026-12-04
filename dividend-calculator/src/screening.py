@@ -220,16 +220,12 @@ def run_funnel(
         c.pr, c.valuation_zone = val.pr, val.valuation_zone
         if val.industry:
             c.industry = val.industry
-        if config.skip_pr:
-            # 宽口径：PR 仅展示，不参与去留（依据 V4 §3.1：高股息池内 PR 过滤降低收益）
-            c.pass_pr = True
-            stage_counts[2] += 1
-        else:
-            if c.valuation_zone not in config.pr_zone:
-                pr_reject_reasons[c.valuation_zone] = pr_reject_reasons.get(c.valuation_zone, 0) + 1
-                continue
-            c.pass_pr = True
-            stage_counts[2] += 1
+        # 宽口径（skip_pr）只看不算：PR 仅展示，不参与去留（依据 V4 §3.1）
+        if not config.skip_pr and c.valuation_zone not in config.pr_zone:
+            pr_reject_reasons[c.valuation_zone] = pr_reject_reasons.get(c.valuation_zone, 0) + 1
+            continue
+        c.pass_pr = True
+        stage_counts[2] += 1
 
         # ④ 可持续性（评估由数据获取层注入）
         sus = as_sus_evaluation(evaluate_sustainability(c))

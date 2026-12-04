@@ -282,3 +282,21 @@ test('rowHtml 默认不渲染前瞻徽标（主页面零变化）', () => {
   assert.ok(!R.rowHtml(r).includes('fbadge'));
   assert.ok(R.rowHtml(r, { showForwardDelta: true }).includes('fbadge'));
 });
+
+test('forwardDeltaBadge 严格小于 −1.5pp 才触发（边界 −1.5 不触发）', () => {
+  assert.equal(R.forwardDeltaBadge({ '真实股息率%': 7.0, '前瞻股息率%': 5.5 }), '',
+    '差 −1.50pp 恰好等于阈值，不应提示');
+  assert.ok(R.forwardDeltaBadge({ '真实股息率%': 7.0, '前瞻股息率%': 5.49 }).includes('↓1.5'));
+});
+
+test('sortRows 按前瞻排序时不可估恒排最后，同值按真实降序兜底', () => {
+  const rows = [
+    { '名称': 'A', '真实股息率%': 5.1, '前瞻股息率%': '' },
+    { '名称': 'B', '真实股息率%': 5.0, '前瞻股息率%': 6.0 },
+    { '名称': 'C', '真实股息率%': 8.0, '前瞻股息率%': 6.0 },
+    { '名称': 'D', '真实股息率%': 9.0, '前瞻状态': 'no_coverage' },
+  ];
+  assert.deepEqual(R.sortRows(rows, 'forward').map(r => r['名称']), ['C', 'B', 'A', 'D']);
+  assert.deepEqual(R.sortRows(rows, 'real').map(r => r['名称']), ['D', 'C', 'A', 'B']);
+  assert.deepEqual(rows.map(r => r['名称']), ['A', 'B', 'C', 'D'], '不得原地修改入参');
+});

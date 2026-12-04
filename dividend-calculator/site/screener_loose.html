@@ -235,7 +235,7 @@
   </main>
 
   <script src="js/policy.js?v=20261124-5"></script>
-  <script src="js/screener_render.js?v=20261126-5"></script>
+  <script src="js/screener_render.js?v=20261126-6"></script>
   <script>
     // 仿 datasources.js 的 jsonFetch 模式（同源 fetch JSON）
     function jsonFetch(url) {
@@ -272,20 +272,10 @@
       });
     }
 
-    // 排序：真实股息率（默认）或前瞻股息率；前瞻不可估的行始终排在最后
+    // 排序：真实股息率（默认）或前瞻股息率；排序逻辑在 js/screener_render.js::sortRows（Node 可测）
     var sortMode = 'real';
     var lastRows = null;
-    function sortRows(rows) {
-      var key = sortMode === 'forward' ? '前瞻股息率%' : '真实股息率%';
-      return rows.slice().sort(function (a, b) {
-        var av = a[key], bv = b[key];
-        var an = (av === '' || av == null || isNaN(av)) ? -Infinity : Number(av);
-        var bn = (bv === '' || bv == null || isNaN(bv)) ? -Infinity : Number(bv);
-        if (bn !== an) return bn - an;
-        var ar = Number(a['真实股息率%']), br = Number(b['真实股息率%']);
-        return (isNaN(br) ? -Infinity : br) - (isNaN(ar) ? -Infinity : ar);
-      });
-    }
+    function sortRows(rows) { return R.sortRows(rows, sortMode); }
     function setSort(mode) {
       sortMode = mode;
       var realBtn = document.getElementById('sort-real');

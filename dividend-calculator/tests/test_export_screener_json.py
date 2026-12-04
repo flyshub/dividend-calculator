@@ -327,3 +327,22 @@ class TestRetention:
         # 过期 CSV 被删、孤儿 JSON 被删
         assert not (csv_dir / f"screener_{_d(200)}_100000.csv").exists()
         assert not (site_dir / f"screener_{_iso(200)}.json").exists(), "孤儿按日 JSON 应被清理"
+
+
+class TestDirArgs:
+    """--csv-dir/--out-dir：宽口径产物写到独立目录（S4）。"""
+
+    def test_exports_to_custom_dirs(self, ex, tmp_path):
+        csv_dir = tmp_path / "loose_csv"
+        out_dir = tmp_path / "loose_json"
+        csv_dir.mkdir()
+        _write_csv(csv_dir / f"screener_{_d(1)}_100000.csv", _sample_rows())
+
+        assert ex.main(["--csv-dir", str(csv_dir), "--out-dir", str(out_dir)]) == 0
+        assert (out_dir / "latest.json").exists()
+        assert (out_dir / "history.json").exists()
+        assert not (tmp_path / "site").exists() or not (tmp_path / "site" / "screener").exists()
+
+    def test_missing_csv_dir_returns_error(self, ex, tmp_path):
+        assert ex.main(["--csv-dir", str(tmp_path / "nope"),
+                        "--out-dir", str(tmp_path / "o")]) == 1

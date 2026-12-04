@@ -75,7 +75,7 @@ PB-市赚率  = PB / ROE² × 100
 
 N 因子 = 50% / 股利支付率，区间 [1.0, 2.0]（支付率 ≥50% → N=1.0，≤25% → N=2.0）。N 因子是市赚率发明人（雪球 ericwarn丁宁）自认的「经验公式」，非理论推导、无学术出处：50% 基准取贵州茅台多年平均股利支付率（「赚真钱」锚），支付率越低 N 越大。
 
-估值区间：≤0.5 低估 / 0.5-1.0 合理偏低 / 1.0-3.0 合理 / >3.0 高估（阈值来自 PR 单因子回测，见 docs/BACKTEST_REPORT.md）。**现状（2026-12）：V3 的绝对值已证明不可复现（数据侧取数不全），V4 复跑显示在高股息池内任何 PR 过滤都降低收益**（② 单层年化 10.83% → 加 PR≤1 后 6.8%），见 docs/BACKTEST_REPORT_V4.md §3.1/§4。③ 判据是否退出硬漏斗，待 14pp 不一致核对 + 口径评审后再定
+估值区间：≤0.5 低估 / 0.5-1.0 合理偏低 / 1.0-3.0 合理 / >3.0 高估（阈值来自 PR 单因子回测，见 docs/BACKTEST_REPORT.md）。**现状（2026-12）：V3 的绝对值已证明不可复现（数据侧取数不全），V4 复跑显示在高股息池内任何 PR 过滤都降低收益**（② 单层年化 10.83% → 加 PR≤1 后 7.3%），见 docs/BACKTEST_REPORT_V4.md §3.1/§4。③ 判据是否退出硬漏斗，待 14pp 不一致核对 + 口径评审后再定
 
 > 🚨 **选股判据（漏斗③、`screening.default_pr_evaluator`、`screener_pr.compute_pr`）一律用基础市赚率 PE_TTM/ROE**，与 V2 回测 L3（`docs/BACKTEST_METHODOLOGY.md` §3.5）同口径。**修正市赚率只做页面展示，不进判据**：N 是作者自认经验公式，低支付率会把 PR 抬到 2 倍（银行支付率 21–31% → N≈2），而 0.5/1.0/3.0 阈值是在基础 PR 上标定的。2026-11-15 事故：财务回补填入 payout 后全员切到修正 PR，银行/保险整批跌出 ③（平安 0.71→1.03），生产实际跑成了回测里最差的「剔金融」变体（超额 -38.68%）。改这一条前先看回测。
 
@@ -164,7 +164,7 @@ CSV/JSON 按 **90 天保留周期**自动清理；DB 快照表**不做时间裁�
 
 ### 选股输出契约（CSV / 按日 JSON）
 
-- **列清单单点 = `screening.FIELDS`**（当前 17 列，含紧跟「真实股息率%」的前瞻三列）。CSV 与 `site/screener/*.json` 同源同序；页面列序另有两处（`screener.html` 的 `<th>`、`screener_render.js::rowHtml`）。改列必须同步：`FIELDS` → `export_screener_json.py`（`NUMERIC` + 历史表头白名单，旧 CSV 仍可导出）→ 页面两处 → `?v=` 版本戳。历史按日 JSON 缺新列时渲染「—」，不回溯补算。
+- **列清单单点 = `screening.FIELDS`**（当前 17 列，含紧跟「真实股息率%」的前瞻三列）。CSV 与 `site/screener/*.json` 同源同序；页面列序共有三处（`screener.html` 与 `screener_loose.html` 的 `<th>`、`screener_render.js::rowHtml`）。改列必须同步：`FIELDS` → `export_screener_json.py`（`NUMERIC` + 历史表头白名单，旧 CSV 仍可导出）→ 页面三处 → `?v=` 版本戳。历史按日 JSON 缺新列时渲染「—」，不回溯补算。
 - **前瞻列的语义只在 `docs/FORWARD_YIELD.md` §5.1/§6.1 定义**（口径、九值状态、财年何时为空、页面文案、失败隔离与护栏）；前瞻**不进漏斗判定、不排序**。对账测试：`tests/test_forward_parity.py`（主页路径 vs 选股页路径）、`tests/test_forward_doc_parity.py`（文档状态表 vs 常量 vs 页面文案）。
 - 每日任务可能「跑成功但数据塌了」（漏斗 0 只、前瞻整列空）：`scripts/check_screener_data_health.py` 由 `screener_health.yml` 每轮检查并按标题去重开告警 issue。
 - 代码评审时把数据产物排除在 diff 外：`git diff <fixed-point>...HEAD -- ':!dividend-calculator/data' ':!dividend-calculator/site/screener'`（`chore(screener)` 提交只更新数据，不参与评审）。

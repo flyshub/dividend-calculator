@@ -110,7 +110,7 @@
     var fwd = r['前瞻股息率%'];
     if (real == null || fwd == null || real === '' || fwd === '') return '';
     var d = Number(fwd) - Number(real);
-    if (!(d <= -FORWARD_DROP_PP)) return '';
+    if (!(d < -FORWARD_DROP_PP)) return '';   // 规格：严格小于 −1.5pp 才提示
     return '<span class="fbadge" title="前瞻 ' + esc(String(Number(fwd).toFixed(2))) +
       '% vs 真实 ' + esc(String(Number(real).toFixed(2))) + '%（差 ' +
       esc(d.toFixed(2)) + 'pp）：下一财年股息率可能下滑">↓' +
@@ -133,6 +133,23 @@
     return '<td class="num" title="' + esc(tip) + '">' + y + '</td>';
   }
 
+  /* 行排序：real=按真实股息率（默认），forward=按前瞻股息率。
+   * 前瞻不可估（空/—/非数）恒排最后，再按真实股息率兜底——
+   * 与宽口径页面「想看明年更便宜」的用法一致。 */
+  function sortRows(rows, mode) {
+    var key = mode === 'forward' ? '前瞻股息率%' : '真实股息率%';
+    function val(v) {
+      if (v === '' || v == null) return -Infinity;
+      var n = Number(v);
+      return isNaN(n) ? -Infinity : n;
+    }
+    return rows.slice().sort(function (a, b) {
+      var d = val(b[key]) - val(a[key]);
+      if (d !== 0) return d;
+      return val(b['真实股息率%']) - val(a['真实股息率%']);
+    });
+  }
+
   // 单行渲染（行字段拼接，返回值拼进 innerHTML；字符串列已 esc）
   // 列序须与 site/screener.html 的 <th> 表头一致
   function rowHtml(r, opts) {
@@ -153,5 +170,5 @@
       '<td>' + esc(r['数据来源']) + '</td>';
   }
 
-  return { esc: esc, fmtNum: fmtNum, zoneBadge: zoneBadge, susBadge: susBadge, noteBadge: noteBadge, prNote: prNote, susNote: susNote, tsrNote: tsrNote, divTrendCell: divTrendCell, forwardReason: forwardReason, forwardCell: forwardCell, forwardDeltaBadge: forwardDeltaBadge, rowHtml: rowHtml };
+  return { esc: esc, fmtNum: fmtNum, zoneBadge: zoneBadge, susBadge: susBadge, noteBadge: noteBadge, prNote: prNote, susNote: susNote, tsrNote: tsrNote, divTrendCell: divTrendCell, forwardReason: forwardReason, forwardCell: forwardCell, forwardDeltaBadge: forwardDeltaBadge, sortRows: sortRows, rowHtml: rowHtml };
 }));

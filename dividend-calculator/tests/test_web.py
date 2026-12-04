@@ -399,3 +399,15 @@ def test_serves_loose_screener_page_and_nested_json():
     from src.web import SCREENER_LOOSE_FILE, STATIC_DIR
     assert SCREENER_LOOSE_FILE.exists(), "site/screener_loose.html 应存在"
     assert (STATIC_DIR / "screener").exists()
+
+
+def test_resolve_screener_json_blocks_traversal_and_keeps_subdir():
+    """宽口径子目录要能取到；同前缀兄弟路径与 ../ 越界必须拒绝（评审发现）。"""
+    from src.web import resolve_screener_json
+
+    ok = resolve_screener_json("/screener/loose/latest.json")
+    assert ok is not None and ok.name == "latest.json" and ok.parent.name == "loose"
+
+    assert resolve_screener_json("/screener/../screener_loose.html") is None, \
+        "startswith 前缀判断会放过这个路径（site/screener_loose.html）"
+    assert resolve_screener_json("/screener/../../README.md") is None

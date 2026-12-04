@@ -74,6 +74,21 @@ def serialize_result(result: DividendResult) -> dict:
     return d
 
 
+def resolve_screener_json(url_path: str):
+    """'/screener/<rel>' → site/screener/<rel>；越界（含 ../）返回 None。
+
+    宽口径在 site/screener/loose/，所以不能再用 Path.name（会丢目录层级）。
+    用 is_relative_to 而非字符串 startswith：后者对同前缀兄弟路径
+    （如 site/screener_loose.html）会误判为合法（2026-12 评审发现）。
+    """
+    base = (STATIC_DIR / "screener").resolve()
+    rel = url_path[len("/screener/"):]
+    target = (base / rel).resolve()
+    if not target.is_relative_to(base):
+        return None
+    return target
+
+
 class DividendRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed_url = urlparse(self.path)
@@ -96,11 +111,8 @@ class DividendRequestHandler(BaseHTTPRequestHandler):
 
         if parsed_url.path.startswith("/screener/"):
             # 选股结果 JSON（site/screener/，与 GitHub Pages 同源）
-            # 宽口径在子目录 /screener/loose/，用相对路径保留目录层级
-            rel = parsed_url.path[len("/screener/"):]
-            base = (STATIC_DIR / "screener").resolve()
-            target = (base / rel).resolve()
-            if not str(target).startswith(str(base)):
+            target = resolve_screener_json(parsed_url.path)
+            if target is None:
                 self._send_json(404, {"success": False, "error": "路径非法"})
                 return
             self._send_file(target, "application/json; charset=utf-8")
