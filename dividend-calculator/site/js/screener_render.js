@@ -117,7 +117,9 @@
       esc(Math.abs(d).toFixed(1)) + '</span>';
   }
 
-  function forwardCell(r) {
+  function forwardCell(r, opts) {
+    opts = opts || {};
+    var badge = opts.showForwardDelta ? forwardDeltaBadge(r) : '';
     var y = fmtNum(r['前瞻股息率%'], 2);
     var year = r['前瞻财年'];
     var reason = forwardReason(r['前瞻状态']);
@@ -127,10 +129,10 @@
       // 契约允许无财年（stale / no_complete_year / missing_inputs）：原因仍须给出，
       // 否则用户只看到「—」而不知道是市场事实还是数据缺口（#158 AC）。
       var miss = (year ? '前瞻财年 ' + year + '；' : '') + reason + '；' + basis;
-      return '<td class="num" title="' + esc(miss) + '">—</td>';
+      return '<td class="num" title="' + esc(miss) + '">—' + badge + '</td>';
     }
     var tip = (year ? '前瞻财年 ' + year + '；' : '') + basis;
-    return '<td class="num" title="' + esc(tip) + '">' + y + '</td>';
+    return '<td class="num" title="' + esc(tip) + '">' + y + badge + '</td>';
   }
 
   /* 行排序：real=按真实股息率（默认），forward=按前瞻股息率。
@@ -157,7 +159,7 @@
     return '<td>' + esc(r['代码']) + '</td>' +
       '<td>' + esc(r['名称']) + '</td>' +
       '<td class="num yield">' + fmtNum(r['真实股息率%'], 2) + '</td>' +
-      forwardCell(r) + (opts.showForwardDelta ? forwardDeltaBadge(r) : '') +
+      forwardCell(r, opts) +
       '<td>' + susBadge(esc(r['可持续性'])) + susNote(r) + '</td>' +
       divTrendCell(r) +
       '<td>' + zoneBadge(esc(r['估值区间'])) + '</td>' +

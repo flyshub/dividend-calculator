@@ -300,3 +300,13 @@ test('sortRows 按前瞻排序时不可估恒排最后，同值按真实降序�
   assert.deepEqual(R.sortRows(rows, 'real').map(r => r['名称']), ['D', 'C', 'A', 'B']);
   assert.deepEqual(rows.map(r => r['名称']), ['A', 'B', 'C', 'D'], '不得原地修改入参');
 });
+
+test('前瞻徽标必须在 <td> 内部（直接挂在 <tr> 上会产生非法 HTML/被浏览器搬走）', () => {
+  const r = { '代码': '600873', '名称': '梅花生物', '真实股息率%': 6.82, '前瞻股息率%': 2.84,
+              '前瞻财年': 2026, '前瞻状态': 'ok', '可持续性': '可持续', '估值区间': '合理',
+              '市赚率PR': 0.9, 'ROE%': 12, '股东总回报率%': 8, '总市值(亿)': 300,
+              'TTM股息率%': 6.8, '行业': '食品饮料', '数据来源': '东财' };
+  const html = R.rowHtml(r, { showForwardDelta: true });
+  assert.match(html, /<td class="num"[^>]*>2\.84<span class="fbadge"/,
+    '徽标应紧跟数值、位于同一 <td> 内');
+});
