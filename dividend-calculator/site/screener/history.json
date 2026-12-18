@@ -1,10 +1,5 @@
 [
   {
-    "date": "2026-09-18",
-    "file": "screener_2026-09-18.json",
-    "count": 30
-  },
-  {
     "date": "2026-09-21",
     "file": "screener_2026-09-21.json",
     "count": 31
@@ -303,5 +298,10 @@
     "date": "2026-12-17",
     "file": "screener_2026-12-17.json",
     "count": 31
+  },
+  {
+    "date": "2026-12-18",
+    "file": "screener_2026-12-18.json",
+    "count": 30
   }
 ]
