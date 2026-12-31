@@ -88,5 +88,10 @@
     "date": "2026-12-30",
     "file": "screener_2026-12-30.json",
     "count": 35
+  },
+  {
+    "date": "2026-12-31",
+    "file": "screener_2026-12-31.json",
+    "count": 35
   }
 ]
